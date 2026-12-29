@@ -45,7 +45,7 @@ export class People {
   async init(gltf, quality) {
     this.src = {}; await Promise.all(AVATARS.map(async k => {
       const [g, lo] = await Promise.all([gltf.loadAsync(`/assets/models/av_${k}.glb`), gltf.loadAsync(`/assets/models/lo_${k}.glb`)]); const b = `/assets/models/av_${k}`;
-      const mat = std({ map: tex(b + '_d.webp', true, false, false), normalMap: tex(b + '_n.webp', false, false, false), roughness: 0.78, metalness: 0, alphaTest: 0.4, side: THREE.DoubleSide }, []); for (const s of [g.scene, lo.scene]) s.scale.setScalar(0.01);
+      const mat = std({ map: tex(b + '_d.webp', true, false, false), normalMap: tex(b + '_n.webp', false, false, false), roughness: 0.78, metalness: 0, alphaTest: 0.4, side: THREE.DoubleSide }, [], true); for (const s of [g.scene, lo.scene]) s.scale.setScalar(0.01);
       for (const s of [g.scene, lo.scene]) compact(s);
       for (const s of [g.scene, lo.scene]) s.traverse(o => { if (o.isMesh) { o.material = mat; o.castShadow = o.receiveShadow = true; o.frustumCulled = false; } }); this.src[k] = { scene: g.scene, lo: lo.scene, mat, still: std({ map: mat.map, normalMap: mat.normalMap, roughness: 0.78, metalness: 0, alphaTest: 0.4, side: THREE.DoubleSide }, []) };
     }));
@@ -53,18 +53,38 @@ export class People {
 
   spawn(k, hat, lo) { const s = this.src[AVATARS[k % 6]]; return new Person(lo ? s.lo : s.scene, hat); }
 
+  riders() { return (this.moto ||= AVATARS.slice(0, 4).map(k => ({ geo: bakeRider(this.src[k].lo), mat: this.src[k].still }))); }
+
+  /** Small groups of people around named places in the open city. */
+  folk(city, world, density) {
+    const R = rng(77), geos = (this.baked ||= AVATARS.flatMap(k => [0, 1].map(i => ({ geo: bake(this.src[k].lo, i), mat: this.src[k].still })))), lists = geos.map(() => []);
+    const one = (x, z, th) => { const l = city.locate(x, z, 0, {}); if (Math.abs(l.lat) - l.hw < 0.7 || city.push(x, z, 0.35)) return; lists[Math.floor(R() * lists.length)].push(M4(x, Math.abs(l.lat) - l.hw < 2.2 ? 0.165 : 0.02, z, 0, th, 0, 0.94 + R() * 0.1)); };
+    for (const p of city.places) for (let i = 0; i < 34 * density; i++) { const sd = R() < 0.5 ? 1 : -1, d = (R() - 0.5) * 60, lat = sd * (p.hw + 0.8 + R() * 1.3); one(p.x + Math.sin(p.th) * d + Math.cos(p.th) * lat, p.z + Math.cos(p.th) * d - Math.sin(p.th) * lat, p.th - sd * Math.PI / 2 + (R() - 0.5) * 2); }
+    for (let i = 0; i < 700 * density; i++) { const k = Math.floor(R() * city.n), sd = R() < 0.5 ? 1 : -1, lat = sd * (city.hw[k] + 0.8 + R() * 1.2); one(city.x[k] + Math.cos(city.th[k]) * lat, city.z[k] - Math.sin(city.th[k]) * lat, R() * 6.28); }
+    lists.forEach((l, i) => world.scatter.add(l.map(m => [m]), [[geos[i].geo, geos[i].mat]], null, { range: 80, casts: density >= 1 }));
+  }
+
   /** Bakes posed low-poly spectators into instanced crowds lining the route. */
   crowd(track, world, density) {
     const R = rng(501), g = new THREE.Group(), L = [], geos = (this.baked ||= AVATARS.flatMap(k => [0, 1].map(i => ({ geo: bake(this.src[k].lo, i), mat: this.src[k].still })))); const lists = geos.map(() => []);
     const add = (s, sd, lat) => { const q = track.point(s, sd * lat); lists[Math.floor(R() * lists.length)].push(M4(q.x, 0.165, q.z, 0, q.th - sd * Math.PI / 2 + (R() - 0.5) * 0.9, 0, 0.94 + R() * 0.1)); };
     for (let s = -46; s < 36; s += 1.25 / density) for (const sd of [1, -1]) { const at = track.at(s), lim = sd > 0 ? at.limL : at.limR; if (R() < 0.8) add(s, sd, lim + 0.35 + R() * 1.3); }
     for (let s = 60; s < track.length - 60; s += (17 + R() * 20) / density) { const sd = R() < 0.5 ? 1 : -1, i = track.index(s), k = world.kind[sd > 0 ? 0 : 1][i], lim = sd > 0 ? track.limL[i] : track.limR[i]; if (k === 1) continue; const room = world.clr[sd > 0 ? 0 : 1][i] - lim; if (room < 0.7) continue; for (let j = 0, m = 1 + Math.floor(R() * 4); j < m; j++) add(s + j * 0.8 + R() * 0.3, sd, lim + 0.4 + R() * Math.min(1.2, room - 0.4)); }
-    lists.forEach((l, i) => { const by = new Map(); for (const m of l) { const k = Math.floor(m.elements[12] / 110) + ',' + Math.floor(m.elements[14] / 110); (by.get(k) || by.set(k, []).get(k)).push(m); } for (const ms of by.values()) { const im = new THREE.InstancedMesh(geos[i].geo, geos[i].mat, ms.length); ms.forEach((m, j) => im.setMatrixAt(j, m)); im.castShadow = density >= 1; im.receiveShadow = true; im.computeBoundingSphere(); im.userData.keep = true; g.add(im); L.push([im, 95]); } }); world.lod.push(...L); return g;
+    lists.forEach((l, i) => world.scatter.add(l.map(m => [m]), [[geos[i].geo, geos[i].mat]], null, { range: 95, casts: density >= 1 })); return g;
   }
 }
 
+/** A rider posed for the step-through motos: seated, feet on the pegs, hands on the bars. Origin matches the moto model. */
+export function bakeRider(scene) {
+  const P = new Person(scene), B = P.b, R = P.root; R.position.set(0, 0.84 - P.hip + 0.06, -0.3); R.updateMatrixWorld(true); P.spin(B.Spine, X, 0.16); B.Spine.updateMatrixWorld(true);
+  for (const s of ['L', 'R']) { const g = s === 'L' ? 1 : -1; ik(B[s + 'Thigh'], B[s + 'Calf'], B[s + 'Foot'], new THREE.Vector3(g * 0.17, 0.33, 0.12), new THREE.Vector3(g * 0.3, 0.5, 1)); ik(B[s + 'UpperArm'], B[s + 'Forearm'], B[s + 'Hand'], new THREE.Vector3(g * 0.3, 1.07, 0.26), new THREE.Vector3(g, -0.6, -0.3)); }
+  R.updateMatrixWorld(true); return freeze(R);
+}
+
 function bake(scene, pose) {
-  const P = new Person(scene), B = P.b; P.root.updateMatrixWorld(true); const R = P.root; for (const s of ['L', 'R']) { const sg = s === 'L' ? 1 : -1; wpos(B[s + 'UpperArm'], a); const up = pose && s === 'R'; const tg = up ? v0.set(a.x + sg * 0.16, a.y + 0.46, a.z + 0.16).clone() : v0.set(a.x + sg * 0.1, a.y - 0.52, a.z + 0.06).clone(); ik(B[s + 'UpperArm'], B[s + 'Forearm'], B[s + 'Hand'], tg, up ? new THREE.Vector3(sg, -0.3, -0.2) : new THREE.Vector3(sg * 0.4, 0, -1)); } R.updateMatrixWorld(true);
+  const P = new Person(scene), B = P.b; P.root.updateMatrixWorld(true); const R = P.root; for (const s of ['L', 'R']) { const sg = s === 'L' ? 1 : -1; wpos(B[s + 'UpperArm'], a); const up = pose && s === 'R'; const tg = up ? v0.set(a.x + sg * 0.16, a.y + 0.46, a.z + 0.16).clone() : v0.set(a.x + sg * 0.1, a.y - 0.52, a.z + 0.06).clone(); ik(B[s + 'UpperArm'], B[s + 'Forearm'], B[s + 'Hand'], tg, up ? new THREE.Vector3(sg, -0.3, -0.2) : new THREE.Vector3(sg * 0.4, 0, -1)); } R.updateMatrixWorld(true); return freeze(R);
+}
+function freeze(R) {
   let m; R.traverse(o => o.isSkinnedMesh && (m = o)); m.skeleton.update(); const g = m.geometry, n = g.attributes.position.count, pos = new Float32Array(n * 3), out = new THREE.BufferGeometry(); for (let i = 0; i < n; i++) { v0.fromBufferAttribute(g.attributes.position, i); m.applyBoneTransform(i, v0); v0.applyMatrix4(m.matrixWorld); pos.set([v0.x, v0.y, v0.z], i * 3); } out.setAttribute('position', new THREE.BufferAttribute(pos, 3)); const u = g.attributes.uv, uv = new Float32Array(n * 2); for (let i = 0; i < n; i++) uv.set([u.getX(i), u.getY(i)], i * 2); out.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); out.setIndex(g.index.clone()); out.computeVertexNormals(); return out;
 }
 

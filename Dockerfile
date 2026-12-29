@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 COPY vite.config.js ./
+COPY shared ./shared
 COPY client ./client
 RUN npm run build && npm prune --omit=dev
 
@@ -12,6 +13,7 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+COPY shared ./shared
 COPY server ./server
 RUN mkdir /data && chown node:node /data
 USER node

@@ -46,7 +46,9 @@ test('store: the client secret persists but never appears in the config', () => 
   s.setConfig({ googleEnabled: true, googleClientId: ID, googleClientSecret: SECRET });
   assert.equal(s.googleReady, true);
   assert.ok(!JSON.stringify(s.config).includes(SECRET));
+  s.touchUser('g', { name: 'Dara' }); s.garage('g', { money: 5000, up: { tyres: 2 } }); assert.equal(s.garage('g', { money: 9e9 }).money, 5000, 'guest progress is imported once');
   s.setConfig({ googleClientSecret: '', laps: 2 });
+  assert.equal(new Store(dir).garage('g').up.tyres, 2);
   assert.equal(new Store(dir).googleSecret, SECRET);
   fs.rmSync(dir, { recursive: true });
 });

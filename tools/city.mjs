@@ -1,0 +1,41 @@
+﻿// Builds client/public/assets/city.json: every street and building around the landmarks, for free ride. Run after map.mjs.
+// Map data (c) OpenStreetMap contributors, ODbL.
+import fs from 'fs'; import sharp from 'sharp';
+const LAT0 = 11.5660, LON0 = 104.9275, KY = 110574, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), P = (lat, lon) => [(lon - LON0) * KX, -(lat - LAT0) * KY];
+const osm = JSON.parse(fs.readFileSync('raw/osm.json', 'utf8')), base = JSON.parse(fs.readFileSync('../client/public/assets/map.json', 'utf8')), B = base.bank;
+const X0 = -1330, Z0 = -1240, Z1 = 1290, bankX = z => { for (let i = 1; i < B.length; i++) if (z <= B[i][1]) { const f = Math.min(1, Math.max(0, (z - B[i - 1][1]) / (B[i][1] - B[i - 1][1] || 1))); return B[i - 1][0] + (B[i][0] - B[i - 1][0]) * f; } return B.at(-1)[0]; };
+const inside = ([x, z], m = 0) => x > X0 - m && z > Z0 - m && z < Z1 + m && x < bankX(z) + m;
+const HW = { trunk: 7.5, primary: 7, secondary: 7, tertiary: 5.4, primary_link: 4.5, secondary_link: 4.5, trunk_link: 4.5, residential: 3.9, unclassified: 3.7, living_street: 3.2, pedestrian: 3.4 };
+const inPoly = (x, z, poly) => { let r = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) r = !r; } return r; };
+// ---- road graph
+const ids = new Map(), nodes = [], ways = [];
+for (const e of osm.elements) {
+  const t = e.tags || {}; if (e.type !== 'way' || !HW[t.highway] || !e.nodes) continue;
+  let run = []; const flush = () => { if (run.length > 1) ways.push({ w: HW[t.highway], c: t.highway, n: t['name:en'] || t.name || '', i: run }); run = []; };
+  e.nodes.forEach((id, k) => { const p = P(e.geometry[k].lat, e.geometry[k].lon); if (!inside(p) || inPoly(...p, base.palace)) return flush(); if (!ids.has(id)) { ids.set(id, nodes.length); nodes.push(p); } run.push(ids.get(id)); }); flush();
+}
+// keep the largest connected component so every address is reachable
+const adj = nodes.map(() => []); for (const w of ways) for (let i = 1; i < w.i.length; i++) { adj[w.i[i - 1]].push(w.i[i]); adj[w.i[i]].push(w.i[i - 1]); }
+const comp = new Int32Array(nodes.length).fill(-1); let best = 0, bn = 0; for (let s = 0, c = 0; s < nodes.length; s++) { if (comp[s] >= 0) continue; const st = [s]; comp[s] = c; let n = 0; while (st.length) { const u = st.pop(); n++; for (const v of adj[u]) if (comp[v] < 0) { comp[v] = c; st.push(v); } } if (n > bn) { bn = n; best = c; } c++; }
+const kept = ways.filter(w => comp[w.i[0]] === best), used = new Map(), N = []; for (const w of kept) w.i = w.i.map(i => { if (!used.has(i)) { used.set(i, N.length); N.push(nodes[i]); } return used.get(i); });
+// ---- buildings
+const segs = kept.flatMap(w => w.i.slice(1).map((b, k) => [N[w.i[k]], N[b], w.w])), grid = new Map(), C = 40; for (const s of segs) { const x0 = Math.floor((Math.min(s[0][0], s[1][0]) - 12) / C), x1 = Math.floor((Math.max(s[0][0], s[1][0]) + 12) / C), z0 = Math.floor((Math.min(s[0][1], s[1][1]) - 12) / C), z1 = Math.floor((Math.max(s[0][1], s[1][1]) + 12) / C); for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) (grid.get(i + ',' + j) || grid.set(i + ',' + j, []).get(i + ',' + j)).push(s); }
+const gap = (x, z) => { let b = 99; for (const [a, c, w] of grid.get(Math.floor(x / C) + ',' + Math.floor(z / C)) || []) { const dx = c[0] - a[0], dz = c[1] - a[1], t = Math.min(1, Math.max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); b = Math.min(b, Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) - w); } return b; };
+const simplify = pts => { const out = []; for (const p of pts) { const n = out.length; if (n > 1) { const a = out[n - 2], b = out[n - 1], L = Math.hypot(p[0] - a[0], p[1] - a[1]) || 1; if (Math.abs((p[0] - a[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (p[1] - a[1])) / L < 0.4) out.pop(); } if (!out.length || Math.hypot(p[0] - out.at(-1)[0], p[1] - out.at(-1)[1]) > 0.5) out.push(p); } return out; };
+const area = p => { let a = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) a += (p[j][0] + p[i][0]) * (p[j][1] - p[i][1]); return a / 2; };
+const L = base.landmarks, clear = { market: 78, independence: 30, watphnom: 62, vattanac: 45, museum: 48 }, out = []; let cut = 0, shrunk = 0;
+for (const e of osm.elements) {
+  const t = e.tags || {}; if (!t.building) continue; const g = e.geometry || e.members?.find(m => m.role === 'outer')?.geometry; if (!g || g.length < 4) continue;
+  let p = simplify(g.map(q => P(q.lat, q.lon)).slice(0, -1)); if (p.length < 3) continue; if (area(p) < 0) p.reverse(); const cx = p.reduce((a, q) => a + q[0], 0) / p.length, cz = p.reduce((a, q) => a + q[1], 0) / p.length, A = Math.abs(area(p));
+  if (A < 16 || !inside([cx, cz], 30) || inPoly(cx, cz, base.palace) || Object.entries(clear).some(([k, r]) => Math.hypot(cx - L[k][0], cz - L[k][1]) < r)) continue;
+  const worst = q => { let m = 99; for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3)); for (let k = 0; k < n; k++) m = Math.min(m, gap(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)); } return m; };
+  let ok = worst(p) > 0.5, k = 1; while (!ok && k > 0.62) { k -= 0.06; const q = p.map(v => [cx + (v[0] - cx) * k, cz + (v[1] - cz) * k]); if (worst(q) > 0.5) { p = q; ok = true; shrunk++; } } if (!ok) { cut++; continue; }
+  let h = parseFloat(t.height) || (parseFloat(t['building:levels']) || 0) * 3.4 + (t['building:levels'] ? 1 : 0); const seed = Math.abs(Math.sin(cx * 12.9 + cz * 78.2) * 43758.5) % 1; if (!h) h = A < 60 ? 6.5 + seed * 7 : A < 260 ? 8 + seed * 11 : A < 900 ? 9 + seed * 12 : 10 + seed * 9;
+  out.push([Math.round(h * 10), ...p.flatMap(q => [Math.round(q[0] * 10), Math.round(q[1] * 10)])]);
+}
+const parks = osm.elements.filter(e => (e.tags?.leisure === 'park' || e.tags?.leisure === 'garden') && e.geometry).map(e => e.geometry.map(g => P(g.lat, g.lon))).filter(p => p.some(q => inside(q))).map(p => p.flatMap(q => q.map(v => +v.toFixed(1))));
+fs.writeFileSync('../client/public/assets/city.json', JSON.stringify({ attribution: base.attribution, bounds: [X0, Z0, Z1], nodes: N.flatMap(p => p.map(v => Math.round(v * 10))), ways: kept.map(w => [Math.round(w.w * 10), w.n, ...w.i]), buildings: out, parks }));
+for (const [k, v] of Object.entries(L)) { let b = 1e9; for (const [a, c, w] of segs) { const dx = c[0] - a[0], dz = c[1] - a[1], t = Math.min(1, Math.max(0, ((v[0] - a[0]) * dx + (v[1] - a[1]) * dz) / (dx * dx + dz * dz || 1))); b = Math.min(b, Math.hypot(a[0] + dx * t - v[0], a[1] + dz * t - v[1]) - w); } console.log('landmark', k, 'clear radius', b.toFixed(0)); }
+console.log('nodes', N.length, 'ways', kept.length, 'km', (segs.reduce((a, s) => a + Math.hypot(s[0][0] - s[1][0], s[0][1] - s[1][1]), 0) / 1000).toFixed(1), 'buildings', out.length, 'shrunk', shrunk, 'cut', cut, 'json KB', Math.round(fs.statSync('../client/public/assets/city.json').size / 1024));
+const S = 0.55, tx = x => ((x + 1360) * S).toFixed(1), tz = z => ((z + 1270) * S).toFixed(1), W = Math.round(2450 * S), H = Math.round(2590 * S);
+await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect width="100%" height="100%" fill="#eee"/>${parks.map(p => { const s = []; for (let i = 0; i < p.length; i += 2) s.push(tx(p[i]) + ',' + tz(p[i + 1])); return `<polygon fill="#bd9" points="${s.join(' ')}"/>`; }).join('')}<polygon fill="#fd8" points="${base.palace.map(q => tx(q[0]) + ',' + tz(q[1])).join(' ')}"/>${kept.map(w => `<polyline fill="none" stroke="#888" stroke-width="${w.w * 2 * S}" points="${w.i.map(i => tx(N[i][0]) + ',' + tz(N[i][1])).join(' ')}"/>`).join('')}${out.map(b => { const s = []; for (let i = 1; i < b.length; i += 2) s.push(tx(b[i] / 10) + ',' + tz(b[i + 1] / 10)); return `<polygon fill="#a76" points="${s.join(' ')}"/>`; }).join('')}<polyline fill="none" stroke="#09f" stroke-width="4" points="${B.map(q => tx(q[0]) + ',' + tz(q[1])).join(' ')}"/>${Object.entries(L).map(([k, v]) => `<circle cx="${tx(v[0])}" cy="${tz(v[1])}" r="7" fill="#c0c"/><text x="${tx(v[0])}" y="${tz(v[1])}" font-size="20">${k}</text>`).join('')}</svg>`)).png().toFile('raw/city.png');

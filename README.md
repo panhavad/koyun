@@ -1,18 +1,24 @@
 # KOYUN (គោយន្ត)
 
-Race Cambodian walking tractors through the real streets of Phnom Penh, solo or with up to six players.
+Drive Cambodian walking tractors through the real streets of Phnom Penh: deliver goods, upgrade your machine, or race up to six players.
 
-![Racing on Sisowath Quay](docs/race.jpg)
+![Delivering through the city](docs/free.jpg)
 
 ## Modes
 
+- **Free ride.** 81 km of real streets and about 4,300 buildings around the Royal Palace, Wat Phnom, the Central Market, Independence Monument and the riverside. Take delivery jobs, follow the GPS, find the landmarks and earn riel. Friends can join and share a tractor.
 - **Race.** Six tractors, first across the line. AI fills the empty seats.
 - **Haul.** One player drives while riders stand on the trailer and lean against the tilt so the load stays on. Each lost item adds 4 seconds. Up to three crews can race each other, and AI covers any missing driver or rider.
 
 | | Drive | Ride (Haul) |
 |---|---|---|
 | Keyboard | WASD or arrows, Shift boost, Space brake, R reset, C view, H horn | WASD lean, Space brace |
+| Free ride | J jobs, M map (click a place for directions) | |
 | Phone | Left stick, Gas, Brake, Boost, optional tilt steering | Left stick leans, Hold braces |
+
+## Money and garage
+
+Deliveries pay by distance, cargo type, how much of the load survives and whether you arrive on time. Races and first visits to landmarks pay too. Spend it in the garage on engine, tyres, brakes, fuel tank, straps and trailer, or on paint, wheels, roofs, extras and horns. Guests keep their garage in the browser. Google players keep it on the server, and the first sign-in brings guest progress along. Room hosts can switch upgrades off for an even race.
 
 ## Deploy
 
@@ -48,16 +54,19 @@ npm test
 
 | Path | What it does |
 |---|---|
+| `shared/economy.js` | Prices, pay and purchase rules, used by both browser and server |
+| `client/src/city.js`, `citybuild.js`, `jobs.js` | Open city: collisions, GPS, traffic, scenery, deliveries |
+| `client/src/scatter.js` | Instanced props with distance-based detail |
 | `client/src/physics.js` | Tractor, trailer, load, AI. No rendering, so node can test it |
-| `client/src/engine.js` | Renderer, sky, cascaded sun shadows, AO, reflections, bloom, light shafts, ACES, grain, adaptive resolution |
+| `client/src/engine.js` | Renderer, sky, cascaded sun shadows, AO, reflections, bloom, light shafts, ACES, temporal upsampling, motion blur, adaptive resolution |
 | `client/src/world.js`, `landmarks.js` | Builds the city in the browser from `assets/map.json` |
 | `client/src/net.js` | Snapshots, interpolation, clock sync, reconnect |
 | `server/` | Static files, sign-in, admin, rooms and message relay. It runs no physics |
-| `tools/` | Offline asset pipeline (`map.mjs`, `assets.mjs`, `models.mjs`) and browser checks |
+| `tools/` | Offline asset pipeline (`map.mjs`, then `city.mjs`, `assets.mjs`, `models.mjs`) and browser checks |
 
 If a change affects rendering, run `node tools/smooth.mjs medium 30` before and after it. It races for 30 seconds and reports frame pacing, late frames and mid-race shader compiles. Results vary with machine load, so alternate old and new runs.
 
-Because each player's browser simulates its own tractor, the server only checks that finish times are possible. That suits playing with friends. It would not stop a determined cheat.
+Because each player's browser simulates its own tractor, the server only checks that finish times and payouts are plausible. That suits playing with friends. It would not stop a determined cheat.
 
 ## Credits
 

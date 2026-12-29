@@ -24,12 +24,14 @@
 
 <div id="hud" hidden>
   <div class="hud-tl"><div class="pos"><b id="h-pos">1</b><span id="h-of">/6</span></div><div class="lap"><span id="h-lap">Lap 1/1</span><span id="h-time">0:00.0</span></div></div>
+  <button id="h-job" hidden><b id="j-money"></b><span id="j-what"></span><span id="j-info"></span></button>
+  <div id="h-turn" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 42V20M24 8 11 23h26z"/></svg><b id="t-dist"></b><span id="t-name"></span></div>
   <ol id="h-list"></ol>
   <canvas id="h-map" width="320" height="320"></canvas>
   <div id="h-load" hidden><div class="dial"><i class="safe"></i><i class="warn"></i><b id="h-tilt"></b><b id="h-lean"></b></div><span id="h-cargo">12/12 cargo</span></div>
   <div id="h-speed"><svg viewBox="0 0 200 130" aria-hidden="true"><path class="g0" d="M22 112A82 82 0 1 1 178 112"/><path class="g1" id="h-boost" pathLength="100" d="M22 112A82 82 0 1 1 178 112"/><g id="h-ticks"></g><line id="h-needle" x1="100" y1="96" x2="100" y2="34"/><circle cx="100" cy="96" r="7"/></svg><b id="h-kmh">0</b><span>km/h</span></div>
   <div id="h-count"></div><div id="h-toast" role="status"></div><div id="h-warn"></div><div id="h-role"></div>
-  <div class="hud-tr"><button id="b-cam" title="Camera (C)">View</button><button id="b-pause" title="Menu (Esc)">Menu</button></div>
+  <div class="hud-tr"><button id="b-map" title="Map (M)" hidden>Map</button><button id="b-cam" title="Camera (C)">View</button><button id="b-pause" title="Menu (Esc)">Menu</button></div>
 </div>
 
 <div id="touch" hidden>

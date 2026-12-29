@@ -10,7 +10,9 @@ export { M4 };
 export const PAINTS = [
   { name: 'Kampot blue', frame: 0x1d5f9e, hood: 0xd5391d }, { name: 'Kubota red', frame: 0x8e1f1c, hood: 0xdb4a1e }, { name: 'Field green', frame: 0x2c6a3f, hood: 0xc9a227 }, { name: 'Saffron', frame: 0xc77a14, hood: 0x8b2018 },
   { name: 'Mekong teal', frame: 0x1c6b70, hood: 0xe0d3b4 }, { name: 'Laterite', frame: 0x7d4028, hood: 0x2b5d86 }, { name: 'Rice white', frame: 0xc9c4b2, hood: 0x1f6a4c }, { name: 'Night rice', frame: 0x2a2f36, hood: 0xd8a11c },
+  { name: 'Angkor gold', frame: 0xb98527, hood: 0xc8952c, metal: 0.75 }, { name: 'Lotus pink', frame: 0xc4577f, hood: 0xe9b7c6 }, { name: 'Royal purple', frame: 0x4b2a6b, hood: 0xc9a227 }, { name: 'Chrome', frame: 0xb9c0c6, hood: 0xc6ccd1, metal: 0.95 },
 ];
+const RIMS = [0xc4521f, 0xd8d4c8, 0xd9a520, 0x2a8c8c, 0xb98527];
 
 const steel = (g, c = 0x6d6e6c, rough = 0.42, metal = 0.85, wear = 0.5) => g.color(c).ext(rough, metal, wear, 0);
 const enamel = (g, c = 0xffffff, wear = 0.55, player = 1) => g.color(c).ext(0.38, 0.05, wear, player);
@@ -42,7 +44,7 @@ function roadWheel(r, w, rim) {
 }
 
 /** Head unit, origin on the ground under the drive axle, facing +Z. Hand-built after the reference photographs. */
-function headGeo(hood) {
+function headGeo(hood, shine = 0) {
   const g = new Geo(4), R = 0.5;
   enamel(g, 0xffffff, 0.6); // gearbox and chain case (player colour)
   g.box(0, R + 0.04, -0.02, 0.24, 0.34, 0.36); g.box(0, R + 0.24, -0.14, 0.2, 0.2, 0.26); g.lathe(0.13, R, 0, [[0, 0]], 3);
@@ -66,7 +68,7 @@ function headGeo(hood) {
   g.color(0x5d2f1c).ext(0.85, 0.3, 0.95, 0); g.path([[0.1, R + 0.5, 0.58], [0.13, R + 0.62, 0.6], [0.13, R + 0.72, 0.56]], 0.026, 9); g.tube([0.13, R + 0.7, 0.57], [0.13, R + 0.98, 0.5], 0.05, 12); g.tube([0.13, R + 0.96, 0.505], [0.13, R + 1.1, 0.44], 0.02, 8);
   // hood: tank + shroud with bevelled shoulders
   const hb = (x, y, z, w, h, d, b) => { const W = w / 2, D = d / 2; const ring = (yy, i) => [[x - W + i, yy, z + D - i], [x + W - i, yy, z + D - i], [x + W - i, yy, z - D + i], [x - W + i, yy, z - D + i]]; const L = [ring(y, 0), ring(y + h - b, 0), ring(y + h - b * 0.3, b * 0.35), ring(y + h, b)]; for (let k = 0; k < 3; k++) for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; g.quad(L[k][i], L[k][j], L[k + 1][j], L[k + 1][i]); } g.quad(...L[3]); };
-  g.color(hood).ext(0.34, 0.02, 0.55, 0); hb(0, R + 0.5, 0.36, 0.38, 0.2, 0.5, 0.06); hb(0, R + 0.32, 0.72, 0.36, 0.33, 0.24, 0.07);
+  g.color(hood).ext(shine ? 0.22 : 0.34, shine || 0.02, shine ? 0.3 : 0.55, 0); hb(0, R + 0.5, 0.36, 0.38, 0.2, 0.5, 0.06); hb(0, R + 0.32, 0.72, 0.36, 0.33, 0.24, 0.07);
   g.color(0x1c1c1c).ext(0.5, 0.2, 0.3, 0); g.lathe(-0.06, R + 0.7, 0.28, [[0, 0], [0.045, 0], [0.045, 0.03], [0, 0.034]], 12); for (let i = 0; i < 5; i++) g.box(0, R + 0.37 + i * 0.022, 0.842, 0.2, 0.01, 0.01);
   steel(g, 0xd8d6cf, 0.16, 1, 0.1); g.box(0, R + 0.565, 0.845, 0.2, 0.12, 0.03); // headlamp bezel
   g.color(0xf5f0e2).ext(0.08, 0, 0, 0); g.box(0, R + 0.565, 0.858, 0.165, 0.09, 0.02);
@@ -108,14 +110,15 @@ export class Models {
     const load = async (n) => { const g = await gltf.loadAsync(`/assets/models/${n}.glb`); let m; g.scene.updateMatrixWorld(true); g.scene.traverse(o => o.isMesh && (m ||= o)); const geo = m.geometry.clone(); for (const k of Object.keys(geo.attributes)) { const a = geo.attributes[k]; if (k === 'position' || k === 'normal' || k === 'uv') { const f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let j = 0; j < a.itemSize; j++) f[i * a.itemSize + j] = a.getComponent(i, j); geo.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize)); } else geo.deleteAttribute(k); } geo.applyMatrix4(m.matrixWorld); return { geo, map: m.material.map, nrm: m.material.normalMap, arm: m.material.roughnessMap }; };
     const names = ['chair', 'sack', 'car', 'crate', 'jerry', 'tyre'], r = await Promise.all(names.map(load)); this.props = {};
     names.forEach((n, i) => { const { geo, map, nrm, arm } = r[i]; geo.computeBoundingBox(); const b = geo.boundingBox; geo.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2); this.props[n] = { geo, mat: std({ map, normalMap: nrm, roughnessMap: arm, metalnessMap: arm, aoMap: arm, roughness: 1, metalness: 1 }) }; });
-    this.wood = pbr('wood', { vertexColors: true, nrm: 1.3 }, ['dusty']); this.paint = paintMaterial(); this.krama = std({ map: kramaTex(), roughness: 0.95 });
-    this.wheels = [lugWheel(0.5, 0.27, 18, 0xc4521f), roadWheel(0.37, 0.2, 0x2e5f7a)]; this.heads = new Map(); this.trailers = [trailerGeo(false), trailerGeo(true)]; this.drum = drumGeo(); this.bundle = bundleGeo();
+    this.wood = pbr('wood', { vertexColors: true, nrm: 1.3 }, ['dusty'], { mover: true }); this.paint = paintMaterial(0xffffff, true); this.krama = std({ map: kramaTex(), roughness: 0.95 }, ['dusty'], true); for (const k of ['sack', 'tyre']) this.props[k].mat = Object.assign(std({ map: this.props[k].mat.map, normalMap: this.props[k].mat.normalMap, roughnessMap: this.props[k].mat.roughnessMap, metalnessMap: this.props[k].mat.metalnessMap, aoMap: this.props[k].mat.aoMap, roughness: 1, metalness: 1 }, ['dusty'], true));
+    this.heads = new Map(); this.trailers = [trailerGeo(false), trailerGeo(true)]; this.drum = drumGeo(); this.bundle = bundleGeo(); Geo.round = 0.4; Geo.least = 6; this.light = { drum: drumGeo(), sack: new Geo().color(0xffffff).box(0, 0.085, 0, 0.42, 0.16, 0.66).build() }; Geo.round = 1; Geo.least = 5;
     this.glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.4, 3.2) }); this.brakeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.25, 0.1) });
   }
 
   /** Placeholder for a repeated part. Game.sync() draws every placeholder of one kind in a single call. */
-  part(geo, mat) {
+  part(geo, mat, light) {
     this.pools ||= [];
+    if (light) { const o = this.part(geo, mat); o.userData.far = light === true ? -1 : this.part(light, mat).userData.pool; return o; }
     let i = this.pools.findIndex(p => p.geometry === geo && p.material === mat);
     if (i < 0) { const m = split(new THREE.InstancedMesh(geo, mat, 160)); m.count = 0; m.frustumCulled = false; m.castShadow = m.receiveShadow = true; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); i = this.pools.push(m) - 1; }
     const o = new THREE.Object3D(); o.userData.pool = i; return o;
@@ -125,33 +128,46 @@ export class Models {
 
   cargoMesh(i) {
     const s = slot(i), g = new THREE.Group();
-    if (s.k === 0) g.add(this.part(this.drum, this.paint)); else if (s.k === 1) { const m = this.part(this.props.sack.geo, this.props.sack.mat); m.rotation.y = i % 2 ? 0.12 : -0.1; const n = m.clone(); n.position.y = 0.15; n.rotation.y = HX * 0.06 + (i % 3) * 0.2; g.add(m, n); m.scale.setScalar(0.92); n.scale.setScalar(0.9); } else { const m = this.part(this.bundle, this.krama); m.scale.setScalar(0.95); m.rotation.y = i; g.add(m); }
+    if (s.k === 0) g.add(this.part(this.drum, this.paint, this.light.drum)); else if (s.k === 1) { const m = this.part(this.props.sack.geo, this.props.sack.mat, this.light.sack); m.rotation.y = i % 2 ? 0.12 : -0.1; const n = m.clone(); n.userData = { ...m.userData }; n.position.y = 0.15; n.rotation.y = HX * 0.06 + (i % 3) * 0.2; g.add(m, n); m.scale.setScalar(0.92); n.scale.setScalar(0.9); } else { const m = this.part(this.bundle, this.krama); m.scale.setScalar(0.95); m.rotation.y = i; g.add(m); }
     return g;
   }
 
-  tractor(paintId, haul) {
-    const P = PAINTS[paintId % PAINTS.length], mat = paintMaterial(P.frame), root = new THREE.Group(), head = new THREE.Group(), trailer = new THREE.Group(), body = new THREE.Group();
-    if (!this.heads.has(P.hood)) this.heads.set(P.hood, headGeo(P.hood)); const hm = this.mesh(this.heads.get(P.hood), mat); body.add(hm); head.add(body);
-    const wheel = (g, x, y, z, parent) => { const p = new THREE.Group(), m = this.part(g, this.paint); p.position.set(x, y, z); if (x < 0) m.rotation.y = Math.PI; p.add(m); parent.add(p); return p; };
-    const wh = [wheel(this.wheels[0], 0.54, 0.5, 0, head), wheel(this.wheels[0], -0.54, 0.5, 0, head)], T = this.trailers[haul ? 1 : 0], deck = new THREE.Group(); deck.add(this.part(T.wood, this.wood), this.mesh(T.metal, mat)); trailer.add(deck);
-    const wt = [wheel(this.wheels[1], 0.92, 0.37, -TRAIL, trailer), wheel(this.wheels[1], -0.92, 0.37, -TRAIL, trailer)];
+  rims(i) { this.rimSets ||= []; if (!this.rimSets[i]) { const a = [lugWheel(0.5, 0.27, 18, RIMS[i]), roadWheel(0.37, 0.2, i ? RIMS[i] : 0x2e5f7a)]; Geo.round = 0.4; Geo.least = 6; const b = [lugWheel(0.5, 0.27, 9, RIMS[i]), roadWheel(0.37, 0.2, i ? RIMS[i] : 0x2e5f7a)]; Geo.round = 1; Geo.least = 5; this.rimSets[i] = [a, b]; } return this.rimSets[i]; }
+
+  tractor(look, haul) {
+    const P = PAINTS[look.c % PAINTS.length], mat = paintMaterial(P.frame, true, P.metal), [near, light] = this.rims(look.r || 0), root = new THREE.Group(), head = new THREE.Group(), trailer = new THREE.Group(), body = new THREE.Group();
+    if (!this.heads.has(P.hood)) this.heads.set(P.hood, headGeo(P.hood, P.metal)); const hm = this.mesh(this.heads.get(P.hood), mat); body.add(hm); head.add(body);
+    const wheel = (g, x, y, z, parent) => { const p = new THREE.Group(), m = this.part(g, this.paint, light[near.indexOf(g)]); p.position.set(x, y, z); if (x < 0) m.rotation.y = Math.PI; p.add(m); parent.add(p); return p; };
+    const wh = [wheel(near[0], 0.54, 0.5, 0, head), wheel(near[0], -0.54, 0.5, 0, head)], T = this.trailers[haul ? 1 : 0], deck = new THREE.Group(); deck.add(this.part(T.wood, this.wood), this.mesh(T.metal, mat)); trailer.add(deck);
+    const wt = [wheel(near[1], 0.92, 0.37, -TRAIL, trailer), wheel(near[1], -0.92, 0.37, -TRAIL, trailer)];
     const lamp = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.085), this.glow); lamp.position.set(0, 1.065, 0.87); body.add(lamp); const tail = []; for (const s of [-1, 1]) { const t = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.06), this.brakeMat); t.position.set(s * 0.66, DECK - 0.1, B - 0.032); t.rotation.y = Math.PI; t.visible = false; deck.add(t); tail.push(t); }
-    const cargo = new THREE.Group(), items = []; cargo.position.set(0, DECK, -TRAIL); if (haul) for (let i = 0; i < CARGO; i++) { const m = this.cargoMesh(i), s = slot(i); m.position.set(s.x, s.y, s.z); cargo.add(m); items.push(m); } else { for (let i = 0; i < 3; i++) { const m = this.cargoMesh(i === 2 ? 10 : 6 + i); m.position.set(i === 2 ? 0.05 : i ? -0.36 : 0.34, 0, i === 2 ? -0.62 : -0.35 - i * 0.3); cargo.add(m); } const t = this.part(this.props.tyre.geo, this.props.tyre.mat); t.position.set(-0.3, 0.01, 0.35); cargo.add(t); }
-    deck.add(cargo); root.add(head, trailer); return { root, head, body, trailer, deck, cargo, items, wh, wt, lamp, tail, mat, haul, seat: new THREE.Vector3(0, DECK + 0.14, F - 0.24), P };
+    const cargo = new THREE.Group(), items = []; cargo.position.set(0, DECK, -TRAIL); if (haul) for (let i = 0; i < CARGO; i++) { const m = this.cargoMesh(i), s = slot(i); m.position.set(s.x, s.y, s.z); cargo.add(m); items.push(m); } else { for (let i = 0; i < 3; i++) { const m = this.cargoMesh(i === 2 ? 10 : 6 + i); m.position.set(i === 2 ? 0.05 : i ? -0.36 : 0.34, 0, i === 2 ? -0.62 : -0.35 - i * 0.3); cargo.add(m); } const t = this.part(this.props.tyre.geo, this.props.tyre.mat, true); t.position.set(-0.3, 0.01, 0.35); cargo.add(t); }
+    deck.add(cargo); this.decorate(look, deck, body); root.add(head, trailer); return { root, head, body, trailer, deck, cargo, items, wh, wt, lamp, tail, mat, haul, seat: new THREE.Vector3(0, DECK + 0.14, F - 0.24), P };
   }
 }
+/** Roofs and extras bought in the garage. */
+Models.prototype.decorate = function (look, deck, body) {
+  const geo = (k, f) => (this.deco ||= {})[k] || (this.deco[k] = f(new Geo(4)).build()), add = (parent, g, m = this.paint) => { const o = this.part(g, m); parent.add(o); return o; }, z0 = F - 0.15;
+  if (look.t === 1) add(deck, geo('umb', g => { g.color(0x4f3b2a).ext(0.8, 0, 0.3, 0); g.tube([0.62, DECK, z0], [0.62, DECK + 1.75, z0], 0.022, 7); g.tube([0.62, DECK + 1.75, z0], [0.2, DECK + 2.0, z0], 0.018, 6); const T = [0.1, DECK + 2.12, z0]; for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283, b = (i + 1) / 8 * 6.283, A = [0.1 + Math.cos(a) * 1.15, DECK + 1.74, z0 + Math.sin(a) * 1.15], B = [0.1 + Math.cos(b) * 1.15, DECK + 1.74, z0 + Math.sin(b) * 1.15]; g.color(i % 2 ? 0xb8301c : 0xe0c25a).ext(0.8, 0, 0.1, 0); g.tri(T, B, A).tri(T, A, B); } return g; }));
+  if (look.t === 2) add(deck, geo('canopy', g => { const zA = z0 + 0.45, zB = z0 - 1.5; g.color(0x3b3f42).ext(0.45, 0.6, 0.4, 0); for (const x of [-0.74, 0.74]) for (const z of [zA, zB]) g.tube([x, DECK, z], [x, DECK + 1.62, z], 0.02, 6); const n = 8, y = t => DECK + 1.62 + Math.sin(t * Math.PI) * 0.26, X = t => -0.86 + t * 1.72; for (let i = 0; i < n; i++) { const a = i / n, b = (i + 1) / n; g.color(i % 2 ? 0x1f5f8c : 0xe8e0cc).ext(0.8, 0, 0.12, 0); g.quad([X(a), y(a), zA + 0.12], [X(b), y(b), zA + 0.12], [X(b), y(b), zB - 0.12], [X(a), y(a), zB - 0.12]); g.quad([X(b), y(b) - 0.02, zA + 0.12], [X(a), y(a) - 0.02, zA + 0.12], [X(a), y(a) - 0.02, zB - 0.12], [X(b), y(b) - 0.02, zB - 0.12]); g.quad([X(a), y(a) - 0.16, zA + 0.13], [X(b), y(b) - 0.16, zA + 0.13], [X(b), y(b), zA + 0.12], [X(a), y(a), zA + 0.12]); } return g; }));
+  if (look.t === 3) add(deck, geo('pagoda', g => { const zc = z0 - 0.35; g.color(0xb98527).ext(0.32, 0.75, 0.25, 0); for (const x of [-0.72, 0.72]) for (const z of [zc + 0.75, zc - 0.75]) g.tube([x, DECK, z], [x, DECK + 1.6, z], 0.03, 8); for (let k = 0; k < 3; k++) { const w = 0.98 - k * 0.27, y = DECK + 1.58 + k * 0.24, h = 0.36; for (const s of [1, -1]) { g.color(k % 2 ? 0x2c6a3f : 0xc7501f).ext(0.5, 0.05, 0.25, 0); const A = [s * w * 1.12, y, zc + 1.0 - k * 0.2], B = [s * w * 1.12, y, zc - 1.0 + k * 0.2], C = [s * w * 0.35, y + h, zc - 0.85 + k * 0.2], E = [s * w * 0.35, y + h, zc + 0.85 - k * 0.2]; if (s > 0) g.quad(A, B, C, E).quad(B, A, E, C); else g.quad(B, A, E, C).quad(A, B, C, E); g.color(0xc8952c).ext(0.3, 0.8, 0.2, 0); for (const z of [A[2], B[2]]) g.path([[s * w * 1.12, y, z], [s * w * 1.24, y + 0.1, z * 1.0], [s * w * 1.26, y + 0.26, z]], 0.014, 5); } } g.color(0xc8952c).ext(0.28, 0.85, 0.15, 0); g.lathe(0, DECK + 2.36, zc, [[0.16, 0], [0.13, 0.12], [0.07, 0.2], [0.05, 0.4], [0.018, 0.62], [0, 0.8]], 10); return g; }));
+  if (look.x === 1) { add(deck, geo('poles', g => { g.color(0x9a9c98).ext(0.4, 0.7, 0.2, 0); for (const x of [-0.8, 0.8]) g.tube([x, DECK, B + 0.1], [x * 1.12, DECK + 1.7, B - 0.12], 0.012, 5); return g; })); add(deck, (this.flagGeo ||= (() => { const g = new Geo(); for (const x of [-0.89, 0.89]) for (const s of [1, -1]) { const q = [[x, DECK + 1.66, B - 0.12], [x, DECK + 1.66, B - 0.72], [x + 0.05, DECK + 1.28, B - 0.7], [x, DECK + 1.28, B - 0.08]]; g.quad(...(s > 0 ? q : [q[1], q[0], q[3], q[2]])); } return g.build(2); })()), this.krama); }
+  if (look.x === 2) { const bulbs = [0xff5a2a, 0xffc83a, 0x3ad07a, 0x3a9cff, 0xff4a9a]; this.bulb ||= bulbs.map(c => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(3.2) })); this.bulbGeo ||= new THREE.IcosahedronGeometry(0.03, 0); for (const x of [-0.82, 0.82]) for (let i = 0; i < 12; i++) { const o = add(deck, this.bulbGeo, this.bulb[i % 5]), t = i / 11; o.position.set(x, DECK + 0.36 - Math.sin((t * 4 % 1) * Math.PI) * 0.1, F - 0.5 + (B - F + 0.55) * t); } }
+  if (look.x === 3) add(body, geo('garland', g => { const pts = []; for (let i = 0; i <= 10; i++) { const t = i / 10; pts.push([-0.21 + t * 0.42, 1.02 - Math.sin(t * Math.PI) * 0.13, 0.88]); } for (let i = 0; i < pts.length; i++) { g.color(i % 3 === 1 ? 0xd9862a : 0xf3efe2).ext(0.85, 0, 0, 0); g.ball(pts[i], 0.034, 7); } g.color(0xb8301c); g.ball([0, 0.83, 0.885], 0.042, 7); return g; }));
+  if (look.x === 4) add(body, geo('stacks', g => { g.color(0xc6ccd1).ext(0.14, 0.98, 0.15, 0); for (const x of [-0.13, 0.13]) { g.tube([x, 1.0, 0.24], [x * 1.25, 1.95, 0.12], 0.036, 10); g.tube([x * 1.25, 1.95, 0.12], [x * 1.35, 2.06, 0.02], 0.04, 10); } return g; }));
+};
 export const GRIP = s => new THREE.Vector3(s * 0.335, 1.062, -1.69);
 export const DECK_Y = DECK;
 
 // ---------------------------------------------------------------- street kit
 
 function tube(g, a, b, r, s) { g.tube(a, b, r, s); }
-export function treeGeo(seed, h = 8.5, cards = 120) {
+export function treeGeo(seed, h = 8.5, cards = 120, big = 1) {
   const R = rng(seed), t = new Geo(), l = new Geo(), cl = []; t.color(0xffffff);
   const trunkH = h * 0.36, bend = [(R() - 0.5) * 0.7, (R() - 0.5) * 0.7]; t.tube([0, -0.2, 0], [bend[0] * 0.4, trunkH * 0.55, bend[1] * 0.4], 0.24, 9, 0.18, true); t.tube([bend[0] * 0.4, trunkH * 0.55, bend[1] * 0.4], [bend[0], trunkH, bend[1]], 0.18, 9, 0.15, true);
   const nb = 5 + Math.floor(R() * 2); for (let i = 0; i < nb; i++) { const a = i / nb * 6.283 + R() * 0.7, r = h * (0.2 + R() * 0.14), y = h * (0.58 + R() * 0.24), e = [bend[0] + Math.cos(a) * r, y, bend[1] + Math.sin(a) * r], m = [bend[0] + Math.cos(a) * r * 0.45, trunkH + (y - trunkH) * 0.55, bend[1] + Math.sin(a) * r * 0.45]; t.tube([bend[0], trunkH - 0.1, bend[1]], m, 0.1, 6, 0.065, true); t.tube(m, e, 0.065, 5, 0.025, true); cl.push([...e, h * (0.17 + R() * 0.05)]); } cl.push([bend[0], h * 0.84, bend[1], h * 0.2]);
   const cx = bend[0], cy = h * 0.66, cz = bend[1];
-  for (let i = 0; i < cards; i++) { const c = cl[i % cl.length], a = R() * 6.283, b = Math.acos(2 * R() - 1), q = c[3] * Math.cbrt(0.25 + R() * 0.75), p = new THREE.Vector3(c[0] + Math.sin(b) * Math.cos(a) * q, c[1] + Math.cos(b) * q * 0.72, c[2] + Math.sin(b) * Math.sin(a) * q); const n = new THREE.Vector3(p.x - cx, (p.y - cy) * 1.2 + 0.7, p.z - cz).normalize(); const s = h * (0.105 + R() * 0.06), o = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(R() * 6, R() * 6, R() * 6)), X = new THREE.Vector3().setFromMatrixColumn(o, 0).multiplyScalar(s), Y = new THREE.Vector3().setFromMatrixColumn(o, 1).multiplyScalar(s), depth = Math.min(1, p.distanceTo(new THREE.Vector3(cx, cy, cz)) / (h * 0.36)); l.color([0.5 + depth * 0.55, 0.52 + depth * 0.53, 0.5 + depth * 0.5]); const id = [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]].map(([u, v, U, V]) => l.vert(p.x + X.x * u + Y.x * v, p.y + X.y * u + Y.y * v, p.z + X.z * u + Y.z * v, n.x, n.y, n.z, U, V)); l.i.push(id[0], id[1], id[2], id[0], id[2], id[3]); }
+  for (let i = 0; i < cards; i++) { const c = cl[i % cl.length], a = R() * 6.283, b = Math.acos(2 * R() - 1), q = c[3] * Math.cbrt(0.25 + R() * 0.75), p = new THREE.Vector3(c[0] + Math.sin(b) * Math.cos(a) * q, c[1] + Math.cos(b) * q * 0.72, c[2] + Math.sin(b) * Math.sin(a) * q); const n = new THREE.Vector3(p.x - cx, (p.y - cy) * 1.2 + 0.7, p.z - cz).normalize(); const s = h * (0.105 + R() * 0.06) * big, o = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(R() * 6, R() * 6, R() * 6)), X = new THREE.Vector3().setFromMatrixColumn(o, 0).multiplyScalar(s), Y = new THREE.Vector3().setFromMatrixColumn(o, 1).multiplyScalar(s), depth = Math.min(1, p.distanceTo(new THREE.Vector3(cx, cy, cz)) / (h * 0.36)); l.color([0.5 + depth * 0.55, 0.52 + depth * 0.53, 0.5 + depth * 0.5]); const id = [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]].map(([u, v, U, V]) => l.vert(p.x + X.x * u + Y.x * v, p.y + X.y * u + Y.y * v, p.z + X.z * u + Y.z * v, n.x, n.y, n.z, U, V)); l.i.push(id[0], id[1], id[2], id[0], id[2], id[3]); }
   return [t.build(0.7), l.build()];
 }
 export function palmGeo(seed, h = 9, fronds = 15) {

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { cleanGarage } from '../shared/economy.js';
 
 const DEFAULTS = {
   googleEnabled: false,
@@ -111,6 +112,13 @@ export class Store {
   touchUser(sub, info) {
     this.data.users[sub] = { races: 0, wins: 0, ...this.data.users[sub], ...info, seen: Date.now() };
     this.save();
+  }
+
+  /** A player's garage. The first visit may bring progress earned as a guest on the same device. */
+  garage(sub, seed) {
+    const u = this.data.users[sub]; if (!u) return null;
+    if (!u.garage) { const g = cleanGarage(seed); g.money = Math.min(g.money, 2000000); u.garage = g; this.save(); }
+    return u.garage;
   }
 
   addScore(board, entry) {

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Store, str, num } from './store.js';
 import { GoogleLogin, GoogleError, CALLBACK } from './google.js';
+import { act, cleanLevels, jobTime } from '../shared/economy.js';
 import { Rooms, look, LOST_MS, MAX_CARGO, TOP_SPEED } from './rooms.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..');
@@ -142,6 +143,23 @@ async function api(req, res, url) {
       if (rec) { rec.races++; if (b.place === 1) rec.wins++; store.save(); }
       return json(res, 200, { ok: true });
     }
+    case 'POST /api/garage': {
+      const u = userOf(req), b = await readBody(req);
+      if (!u) return json(res, 401, { error: 'Sign in to save your garage online.' });
+      if (limited('m' + u.sub, 90, 60000)) return json(res, 429, { error: 'Slow down a little.' });
+      if (!store.data.users[u.sub]) store.touchUser(u.sub, { name: u.name });
+      const g = store.garage(u.sub, b.guest);
+      let r = { ok: true };
+      if (b.act) {
+        // earnings cannot arrive faster than the driving could have happened
+        const earn = ['job', 'race'].includes(b.act.do), rec = store.data.users[u.sub], now = Date.now();
+        if (earn && now - (rec.paidAt || 0) < Math.min(60000, b.act.do === 'job' ? jobTime(+b.act.metres || 0, b.act.type) * 280 : 45000)) return json(res, 429, { error: 'That was too quick to be paid.' });
+        r = act(g, b.act);
+        if (r.ok) { if (earn) rec.paidAt = now; store.save(); }
+      }
+      for (const p of sessions.values()) if (p.sub === u.sub) { p.look = look(g.look); p.up = cleanLevels(g.up); if (p.room?.state === 'lobby') rooms.sync(p.room); }
+      return json(res, r.ok ? 200 : 400, { ...r, garage: g });
+    }
     case 'POST /api/admin/login': {
       if (limited('a' + ip(req), 8, 5 * 60000)) return json(res, 429, { error: 'Too many attempts. Wait five minutes.' });
       if (!store.checkAdminPassword((await readBody(req)).password)) return json(res, 401, { error: 'Wrong password.' });
@@ -268,7 +286,9 @@ function connect(ws, req) {
         sessions.set(p.token, p);
       }
       p.name = user?.name || str(m.name, 18) || 'Guest';
-      p.look = look(m.look);
+      const kept = user && store.data.users[user.sub]?.garage;
+      p.look = look(kept ? kept.look : m.look);
+      p.up = cleanLevels(kept ? kept.up : m.up);
       p.send = s => p.ws.readyState === 1 && p.ws.send(s);
       p.sendBin = b => p.ws.readyState === 1 && p.ws.bufferedAmount < 65536 && p.ws.send(b, { binary: true });
       p.send(JSON.stringify({ t: 'welcome', pid: p.pid, token: p.token, name: p.name, inRoom: !!p.room }));

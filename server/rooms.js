@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 import { str, num, SKIES } from './store.js';
+import { cleanLook, cleanLevels } from '../shared/economy.js';
 
 const CODE = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const GRACE = 15000, LOAD_TIMEOUT = 30000, COUNTDOWN = 5000, FINISH_WINDOW = 75000;
-export const MAX_CARGO = 12, LOST_MS = 4000, TOP_SPEED = 23;
+export const MAX_CARGO = 12, LOST_MS = 4000, TOP_SPEED = 28;
 const BOT_NAMES = ['Sokha', 'Dara', 'Bopha', 'Vuthy', 'Srey Mom', 'Rithy'];
 
-export const look = l => ({ c: Math.round(num(l?.c, 0, 7, 0)), a: Math.round(num(l?.a, 0, 5, 0)) });
+export const look = cleanLook;
+const MODES = ['race', 'haul', 'free'];
 const crewed = e => e.driver || e.riders.length;
 
 /**
@@ -30,7 +32,7 @@ export class Rooms {
     if (this.rooms.size >= c.maxRooms) throw new Error('The server is full. Try again in a minute.');
     const room = {
       code: this.code(), host: p.pid, state: 'lobby', players: [], entities: [], seed: 1, at: 0, finishes: {}, timers: {},
-      settings: { mode: 'race', track: this.tracks[0].id, laps: c.laps, bots: c.bots, sky: c.sky, public: false },
+      settings: { mode: 'race', track: this.tracks[0].id, laps: c.laps, bots: c.bots, sky: c.sky, public: false, tuned: true },
     };
     this.apply(room, o);
     this.rooms.set(room.code, room);
@@ -40,10 +42,11 @@ export class Rooms {
 
   apply(room, o) {
     const s = room.settings;
-    if ((o.mode === 'race' || o.mode === 'haul') && s.mode !== o.mode) { s.mode = o.mode; this.reseat(room); }
+    if (MODES.includes(o.mode) && s.mode !== o.mode) { s.mode = o.mode; this.reseat(room); }
     if (this.tracks.some(t => t.id === o.track)) s.track = o.track;
     if (o.laps != null) s.laps = Math.round(num(o.laps, 1, 5, 1));
     if (typeof o.bots === 'boolean') s.bots = o.bots;
+    if (typeof o.tuned === 'boolean') s.tuned = o.tuned;
     if (SKIES.includes(o.sky)) s.sky = o.sky;
     if (typeof o.public === 'boolean') s.public = o.public;
   }
@@ -52,9 +55,9 @@ export class Rooms {
     for (const p of room.players.splice(0)) { this.defaultSeat(room, p); room.players.push(p); }
   }
 
-  /** Race: everyone drives. Haul: fill crew 0 with one driver, then riders. */
+  /** Race and free ride: everyone drives. Haul: fill crew 0 with one driver, then riders. */
   defaultSeat(room, p) {
-    if (room.settings.mode === 'race') {
+    if (room.settings.mode !== 'haul') {
       const used = new Set(room.players.map(q => q.crew));
       p.crew = 0;
       while (used.has(p.crew)) p.crew++;
@@ -105,8 +108,8 @@ export class Rooms {
   sync(room) { this.send(room, this.view(room)); }
 
   setSeat(room, p, crew, role) {
-    if (room.settings.mode !== 'haul' || room.state !== 'lobby') return;
-    crew = Math.round(num(crew, 0, 2, 0));
+    if (room.settings.mode === 'race' || room.state !== 'lobby') return;
+    crew = Math.round(num(crew, 0, room.settings.mode === 'free' ? 5 : 2, 0));
     role = role === 'driver' ? 'driver' : 'rider';
     if (role === 'driver') {
       const cur = room.players.find(q => q !== p && q.crew === crew && q.role === 'driver');
@@ -122,9 +125,9 @@ export class Rooms {
     const s = room.settings, cfg = this.config(), ents = [];
     for (const c of [...new Set(room.players.map(q => q.crew))].sort()) {
       const crew = room.players.filter(q => q.crew === c), d = crew.find(q => q.role === 'driver'), riders = crew.filter(q => q !== d);
-      ents.push({ driver: d?.pid || null, riders: riders.map(r => r.pid), owner: d?.pid || room.host, look: (d || riders[0]).look, name: d ? d.name : 'AI driver' });
+      ents.push({ driver: d?.pid || null, riders: riders.map(r => r.pid), owner: d?.pid || room.host, look: (d || riders[0]).look, up: s.tuned ? (d || riders[0]).up : cleanLevels(), name: d ? d.name : 'AI driver' });
     }
-    const want = s.bots ? (s.mode === 'haul' ? Math.max(3, ents.length) : 6) : ents.length;
+    const want = s.mode === 'free' ? ents.length : s.bots ? (s.mode === 'haul' ? Math.max(3, ents.length) : 6) : ents.length;
     const taken = new Set(ents.map(e => e.name.toLowerCase())), names = BOT_NAMES.filter(n => !taken.has(n.toLowerCase()));
     while (ents.length < want) {
       const i = ents.length;
@@ -148,14 +151,14 @@ export class Rooms {
     if (room.state !== 'loading') return;
     clearTimeout(room.timers.load);
     room.state = 'race';
-    room.at = this.now() + COUNTDOWN;
+    room.at = this.now() + (room.settings.mode === 'free' ? 0 : COUNTDOWN);
     this.send(room, { t: 'go', at: room.at });
     this.sync(room);
   }
 
   finish(room, p, m) {
     const e = room.entities[m.eid];
-    if (!e || room.state !== 'race' || e.owner !== p.pid || room.finishes[e.eid]) return;
+    if (!e || room.state !== 'race' || room.settings.mode === 'free' || e.owner !== p.pid || room.finishes[e.eid]) return;
     const tr = this.tracks.find(t => t.id === room.settings.track), real = this.now() - room.at;
     if (real < (tr.length * room.settings.laps / TOP_SPEED) * 1000) return;
     const ms = Math.round(Math.abs(real - m.ms) < 2500 ? m.ms : real);
@@ -166,7 +169,7 @@ export class Rooms {
     else if (!room.timers.end && crewed(e)) this.results(room, FINISH_WINDOW);
   }
 
-  everyoneIn(room) { return room.entities.filter(crewed).every(e => room.finishes[e.eid]); }
+  everyoneIn(room) { return room.settings.mode !== 'free' && room.entities.filter(crewed).every(e => room.finishes[e.eid]); }
 
   results(room, delay) {
     clearTimeout(room.timers.end);
@@ -278,7 +281,7 @@ export class Rooms {
     switch (m.t) {
       case 'set': if (room.host === p.pid && room.state === 'lobby') { this.apply(room, m); this.sync(room); } break;
       case 'seat': this.setSeat(room, p, m.crew, m.role); break;
-      case 'look': p.look = look(m.look); this.sync(room); break;
+      case 'look': if (p.sub) break; p.look = look(m.look); p.up = cleanLevels(m.up); this.sync(room); break;
       case 'start': this.start(room, p); break;
       case 'loaded': this.loaded(room, p); break;
       case 'finish': this.finish(room, p, m); break;

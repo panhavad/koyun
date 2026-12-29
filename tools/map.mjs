@@ -62,7 +62,7 @@ const grid = new Map(); const gk = (x, z) => Math.floor(x / 60) + ',' + Math.flo
 all.forEach(p => { const k = gk(p[0], p[1]); (grid.get(k) || grid.set(k, []).get(k)).push(p); });
 const routeDist = (x, z) => { let b = 1e9; const cx = Math.floor(x / 60), cz = Math.floor(z / 60); for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) for (const p of grid.get((cx + i) + ',' + (cz + j)) || []) b = Math.min(b, Math.hypot(p[0] - x, p[1] - z)); return b; };
 
-const LM = { palace: [11.5636, 104.9308], museum: [11.5657, 104.9291], independence: [11.5564, 104.9281], watphnom: [11.5761, 104.9231], market: [11.5696, 104.9210], vattanac: [11.5731, 104.9180], station: [11.5723, 104.9167], sokha: [11.5683, 104.9368] };
+const LM = { palace: [11.5636, 104.9308], museum: [11.5657, 104.9291], independence: [11.5564, 104.9281], watphnom: [11.5761, 104.9231], market: [11.5696, 104.9210], vattanac: [11.573579, 104.918468], station: [11.5723, 104.9167], sokha: [11.5683, 104.9368] };
 const landmarks = Object.fromEntries(Object.entries(LM).map(([k, v]) => [k, P(...v).map(n => +n.toFixed(1))]));
 const inPoly = (x, z, poly) => { let r = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) r = !r; } return r; };
 const named = n => osm.elements.find(e => (e.tags?.['name:en'] === n || e.tags?.name === n) && !e.tags.building && e.geometry);
@@ -83,7 +83,7 @@ for (const e of osm.elements) {
   const d = Math.min(...p.map(q => routeDist(q[0], q[1])), routeDist(cx, cz)); if (d > 170 && !(A > 900 && d < 230)) continue;
   if (inPoly(cx, cz, palacePoly)) continue;
   const near = (k, r) => Math.hypot(cx - landmarks[k][0], cz - landmarks[k][1]) < r;
-  if (near('market', 78) || near('independence', 30) || near('watphnom', 62) || near('vattanac', 28)) continue;
+  if (near('market', 78) || near('independence', 30) || near('watphnom', 62) || near('vattanac', 45)) continue;
   if (near('museum', 48)) continue;
   if (d < 9.2) { cut++; continue; }
   let h = parseFloat(t.height) || (parseFloat(t['building:levels']) || 0) * 3.4 + (t['building:levels'] ? 1 : 0); const seed = Math.abs(Math.sin(cx * 12.9 + cz * 78.2) * 43758.5) % 1;

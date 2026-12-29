@@ -32,7 +32,11 @@ export class Audio {
   bump(v) { this.burst(150, 0.13, clamp(v, 0, 0.4), 1.2); }
   count(go) { this.tone(go ? 880 : 440, go ? 0.7 : 0.18, 0.22, 'triangle'); if (go) this.tone(1320, 0.7, 0.1, 'triangle'); }
   pickup() { [659, 880, 1175].forEach((f, i) => this.tone(f, 0.3, 0.13, 'triangle', i * 0.06)); }
-  horn() { this.tone(392, 0.38, 0.14, 'sawtooth'); this.tone(494, 0.38, 0.12, 'sawtooth'); }
+  horn(kind = 0) {
+    if (kind === 1) { for (const f of [185, 233, 277]) this.tone(f, 0.75, 0.12, 'sawtooth'); return; }
+    if (kind === 2) { [587, 587, 784, 659, 587, 440].forEach((f, i) => this.tone(f, 0.16, 0.13, 'square', i * 0.12)); return; }
+    this.tone(392, 0.38, 0.14, 'sawtooth'); this.tone(494, 0.38, 0.12, 'sawtooth');
+  }
   win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.roneat(f, i * 0.13, 0.2)); }
   click() { this.tone(1250, 0.05, 0.05, 'triangle'); }
   roneat(f, w, v) { this.tone(f, 0.55, v, 'sine', w); this.tone(f * 3.93, 0.09, v * 0.35, 'sine', w); this.burst(2600, 0.02, v * 0.4, 2, w); }

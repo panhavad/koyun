@@ -13,7 +13,7 @@ export function tex(url, srgb = false, repeat = true, flip = true) {
 }
 
 const VARY = 'varying vec3 vWP; varying vec3 vOP; varying vec3 vWN;';
-const NOISE = 'uniform sampler2D uNoise; uniform float uTime,uWet,uDust; float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }';
+const NOISE = 'uniform sampler2D uNoise; uniform float uTime,uWet,uDust,uBias,uPh; float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }';
 const RELIEF = `vec3 relief(vec3 n, float h, float k){ vec3 sx=dFdx(vWP),sy=dFdy(vWP),wn=inverseTransformDirection(n,viewMatrix); vec3 r1=cross(sy,wn),r2=cross(wn,sx); float det=dot(sx,r1); vec3 g=sign(det)*(dFdx(h)*r1+dFdy(h)*r2)*k; return normalize((viewMatrix*vec4(abs(det)*wn-g,0.)).xyz); }`;
 
 /** Fragment snippets injected after the albedo/roughness lookups. Each may edit diffuseColor, roughnessFactor, metalnessFactor. */
@@ -47,7 +47,7 @@ const LAYERS = {
     else { float ax=1.-smoothstep(.018,.018+w.x,min(f.x,1.-f.x)), ay=1.-smoothstep(.02,.02+w.y,min(f.y,1.-f.y)); float sp=1.-smoothstep(.20,.20+w.y,f.y); vec3 gl=mix(vec3(.03,.055,.07),vec3(.05,.06,.05),sd)*mix(.7,1.4,r); if(K>2.5) gl=mix(gl,vec3(.05,.08,.10),.6); vec3 al=mix(vec3(.45),vec3(.20,.21,.22),step(.5,sd2)); float m=max(ax,ay); vec3 c=mix(gl,mix(diffuseColor.rgb,gl*1.6,step(2.5,K)),sp*.9); diffuseColor.rgb=mix(c,al,m); fG=(1.-m)*(1.-sp*.6); roughnessFactor=mix(.09,.42,max(m,sp*.7)); metalnessFactor=mix(0.,.5,m); fN=(vec2(r,r2)-.5)*.03; } } }`,
   // enamel over primer over steel: chips and scratches expose rust, grease collects low, dust settles on top faces
   paint: `{ vec3 P=vOP; vec3 an=abs(vON); vec2 q=an.x>max(an.y,an.z)?P.zy:an.y>an.z?P.xz:P.xy; vec4 a=texture2D(uNoise,q*1.1+P.x*.1), b=texture2D(uNoise,q*4.3), sc=texture2D(uNoise,vec2(q.x*1.4+q.y*.7,q.y*13.)); float wear=vM.z; bool rub=vM.w>1.5;
-   if(vM.w>.5&&!rub) diffuseColor.rgb*=uPaint; roughnessFactor=vM.x*mix(.72,1.28,a.r); metalnessFactor=vM.y;
+   bool pl=vM.w>.5&&!rub; if(pl) diffuseColor.rgb*=uPaint; roughnessFactor=vM.x*mix(.72,1.28,a.r)*(pl?1.-.45*uShine:1.); metalnessFactor=pl?max(vM.y,uShine):vM.y;
    if(rub){ float mud=smoothstep(.46,.86,a.r*.6+b.g*.5)*(.4+.5*uDust); diffuseColor.rgb=mix(diffuseColor.rgb*mix(.7,1.3,b.r),vec3(.20,.125,.08)*mix(.7,1.2,b.g),mud*.72); roughnessFactor=mix(.82,.98,mud); pH=-b.g*.6*mud; }
    else { vec4 e2=texture2D(uNoise,q*9.7); float wm=b.r*.38+e2.g*.3+a.r*.42+(wear-.5)*.2, ch=smoothstep(.735,.765,wm), pr=smoothstep(.70,.73,wm); vec3 rs=texture2D(uRust,q*1.6).rgb; diffuseColor.rgb*=mix(.84,1.08,a.r); diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*.6+.09,(pr-ch)*.8); diffuseColor.rgb=mix(diffuseColor.rgb,rs*vec3(.72,.6,.52),ch); roughnessFactor=mix(roughnessFactor,.88,ch); metalnessFactor=mix(metalnessFactor,.35,ch); pH=-ch*.7;
     float s1=smoothstep(.80,.86,sc.g)*wear; diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*1.35+.03,s1*.35); roughnessFactor=mix(roughnessFactor,.55,s1*.5);
@@ -69,7 +69,7 @@ export function patch(m, use = [], extra = {}) {
        ${extra.wind ? '{ vec3 o=vec3(0.);\n#ifdef USE_INSTANCING\n o=instanceMatrix[3].xyz;\n#endif\n float k=max(0.,transformed.y-1.5)*' + extra.wind.toFixed(4) + '; float t=uTime*1.3+o.x*.31+o.z*.27; transformed.x+=k*(sin(t)+.5*sin(t*2.7+position.y)); transformed.z+=k*.7*cos(t*.9+position.x*.4); }' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
        { vec4 w=vec4(transformed,1.); vec3 nn=normal;\n#ifdef USE_INSTANCING\n w=instanceMatrix*w; nn=mat3(instanceMatrix)*nn;\n#endif\n vWP=(modelMatrix*w).xyz; vWN=normalize(mat3(modelMatrix)*nn); }`);
-    const decl = `${VARY}\n${NOISE}\n${FOG_GLSL}\n${RELIEF}\n${has('facade') ? 'varying vec4 vF;' : ''}${has('road') ? 'varying vec4 vR;' : ''}${has('paint') ? 'varying vec4 vM; varying vec3 vON; uniform vec3 uPaint; uniform sampler2D uRust;' : ''}`;
+    const decl = `${VARY}\n${NOISE}\n${FOG_GLSL}\n${RELIEF}\n${has('facade') ? 'varying vec4 vF;' : ''}${has('road') ? 'varying vec4 vR;' : ''}${has('paint') ? 'varying vec4 vM; varying vec3 vON; uniform vec3 uPaint; uniform float uShine; uniform sampler2D uRust;' : ''}`;
     let f = s.fragmentShader.replace('#include <common>', `#include <common>\n${decl}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n float vWet=0.,pH=0.,fG=0.; vec2 fN=vec2(0.); vec3 fEm=vec3(0.);\n${use.map(k => LAYERS[k]).join('\n')}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -79,9 +79,14 @@ export function patch(m, use = [], extra = {}) {
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance+=fEm;')
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n gl_FragColor.rgb=airlight(gl_FragColor.rgb,vWP); ${has('road') || has('ground') || has('water') ? 'gl_FragColor.a=1.-vWet*.96;' : ''}`);
     if (has('leaf')) f = f.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n #if NUM_SUN_LIGHTS>0\n { vec3 Ld=normalize((viewMatrix*vec4(uSunDir,0.)).xyz); float tr=pow(max(dot(-geometryViewDir,Ld),0.),3.)*.9+.22*max(dot(-normal,Ld),0.); reflectedLight.directDiffuse+=diffuseColor.rgb*vec3(1.1,1.25,.45)*tr*directLight.color*.30; }\n #endif`);
+    // one fetch for packed AO/roughness/metalness, and sharper mips to suit temporal upsampling
+    const C = THREE.ShaderChunk, bias = t => t.replace(/texture2D\( (\w+), (\w+) \)/g, 'texture2D( $1, $2, uBias )');
+    f = f.replace('#include <map_fragment>', bias(C.map_fragment)).replace('#include <normal_fragment_maps>', bias(C.normal_fragment_maps));
+    if (m.roughnessMap && m.roughnessMap === m.aoMap) f = f.replace('#include <roughnessmap_fragment>', 'vec4 tARM=texture2D(roughnessMap,vRoughnessMapUv); float roughnessFactor=roughness*tARM.g;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor=metalness*tARM.b;').replace('#include <aomap_fragment>', C.aomap_fragment.replace(/texture2D\( aoMap, vAoMapUv \)/, 'tARM'));
+    if (extra.mover) f = f.replace('#include <opaque_fragment>', '#include <opaque_fragment>').replace(/gl_FragColor\.rgb=airlight\(gl_FragColor\.rgb,vWP\);/, '$& gl_FragColor.a=2.;');
     s.fragmentShader = f;
   };
-  const key = use.join() + '|' + (extra.wind || 0) + '|' + (extra.key || '');
+  const key = use.join() + '|' + (extra.wind || 0) + '|' + (extra.key || '') + (extra.mover ? 'M' : '') + (m.roughnessMap && m.roughnessMap === m.aoMap ? 'P' : '');
   m.customProgramCacheKey = () => key; return m;
 }
 
@@ -91,16 +96,16 @@ export function pbr(name, o = {}, use = ['weather'], extra) {
   m.normalScale.set(nrm, nrm); m.aoMapIntensity = ao; return patch(m, use, extra);
 }
 
-export function paintMaterial(color = 0xffffff) {
-  const u = { uPaint: { value: new THREE.Color(color) }, uRust: { value: tex(`/assets/tex/rust_d${opts.suffix}.webp`, true) } };
-  const m = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 }), ['paint'], { uniforms: u }); m.userData.paint = u.uPaint; return m;
+export function paintMaterial(color = 0xffffff, mover = false, shine = 0) {
+  const u = { uPaint: { value: new THREE.Color(color) }, uShine: { value: shine }, uRust: { value: tex(`/assets/tex/rust_d${opts.suffix}.webp`, true) } };
+  const m = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 }), ['paint'], { uniforms: u, mover }); m.userData.paint = u.uPaint; return m;
 }
 
 export function leafMaterial(url, wind = 0.012) {
-  const m = new THREE.MeshStandardMaterial({ map: tex(url, true, false), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.82, metalness: 0, color: 0xc4cba6, envMapIntensity: 0.7 }); m.alphaToCoverage = true; m.shadowSide = THREE.DoubleSide; return patch(m, ['leaf'], { wind });
+  const m = new THREE.MeshStandardMaterial({ map: tex(url, true, false), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.82, metalness: 0, color: 0xc4cba6, envMapIntensity: 0.7 });  m.shadowSide = THREE.DoubleSide; return patch(m, ['leaf'], { wind });
 }
 
-export const std = (o, use = ['dusty']) => patch(new THREE.MeshStandardMaterial(o), use);
+export const std = (o, use = ['dusty'], mover = false) => patch(new THREE.MeshStandardMaterial(o), use, { mover });
 
 /** three.js re-derives a program whenever one material alternates between instanced, skinned and plain meshes. These keep them apart. */
 const depth = () => new THREE.MeshDepthMaterial();
@@ -129,7 +134,7 @@ export class Geo {
   }
   /** Surface of revolution around Y: prof = [[r, y], ...] bottom to top. */
   lathe(cx, cy, cz, prof, seg = 12, sq = 0) {
-    seg = Math.max(Math.min(seg, 5), Math.round(seg * Geo.round)); let v = 0; const base = this.p.length / 3, ring = seg + 1;
+    seg = Math.max(Math.min(seg, Geo.least), Math.round(seg * Geo.round)); let v = 0; const base = this.p.length / 3, ring = seg + 1;
     prof.forEach(([r, y], j) => { const a = prof[Math.max(0, j - 1)], b = prof[Math.min(prof.length - 1, j + 1)]; let nr = b[1] - a[1], ny = -(b[0] - a[0]); const l = Math.hypot(nr, ny) || 1; nr /= l; ny /= l; if (j) v += Math.hypot(r - prof[j - 1][0], y - prof[j - 1][1]); for (let i = 0; i <= seg; i++) { const t = i / seg * 6.28318531 + (sq ? Math.PI / seg : 0), x = Math.cos(t), z = Math.sin(t); this.vert(cx + x * r, cy + y, cz + z * r, x * nr, ny, z * nr, i / seg * 6.283 * Math.max(0.15, prof[0][0]), v); } });
     for (let j = 0; j < prof.length - 1; j++) { const [r0, y0] = prof[j], [r1, y1] = prof[j + 1]; if (Math.abs(r0 - r1) + Math.abs(y0 - y1) < 1e-6) continue; for (let i = 0; i < seg; i++) { const a = base + j * ring + i, b = a + ring; if (r0 > 1e-6) this.i.push(a, b, a + 1); if (r1 > 1e-6) this.i.push(b, b + 1, a + 1); } } return this;
   }
@@ -145,7 +150,7 @@ export class Geo {
   }
 }
 Geo.tmp = new THREE.Color();
-Geo.round = 1;
+Geo.round = 1; Geo.least = 5;
 
 // vertex colours are stored gamma-ish (sqrt) in 8 bits to avoid banding in dark tones
 THREE.ShaderChunk.color_vertex = THREE.ShaderChunk.color_vertex.replace(/vColor\.rgb \*= color;|vColor \*= vec4\( color, 1\.0 \);|vColor \*= color;/g, m => (m.includes('rgb') ? 'vColor.rgb *= color*color;' : m.includes('vec4') ? 'vColor *= vec4( color*color, 1.0 );' : 'vColor *= color;'));

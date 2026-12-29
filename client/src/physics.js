@@ -18,7 +18,8 @@ export const TRAIL = 4.05;      // hitch to trailer axle
 export const TAIL = 1.15;       // trailer axle to tail board
 export const CARGO = 12;
 export const LOST_MS = 4000;
-const VMAX = { race: 15.6, haul: 12.6 }, VBOOST = { race: 20.4, haul: 15.2 };
+const VMAX = { race: 17.2, haul: 13.4, free: 16.4 }, VBOOST = { race: 22.4, haul: 16.4, free: 21 };
+export const STOCK = { speed: 1, pull: 1, grip: 1, brake: 1, burn: 1, refill: 1, strap: 1 };
 
 export class Track {
   constructor(def) {
@@ -103,16 +104,19 @@ export class Track {
 
 /** Two-axis inverted pendulum with a rope-held stable zone. Riders push against it. */
 export class Load {
-  constructor(difficulty = 1) { this.k = difficulty; this.reset(); }
+  constructor(difficulty = 1) { this.k = difficulty; this.tie = 0; this.reset(); }
   reset() { this.x = 0; this.z = 0; this.vx = 0; this.vz = 0; this.mask = (1 << CARGO) - 1; this.shake = 0; this.cool = 0; }
   get count() { let n = 0; for (let i = 0; i < CARGO; i++) n += (this.mask >> i) & 1; return n; }
+
+  /** Loads or clears the deck. `tie` 0..1 is how firmly ropes hold it without a rider. */
+  fill(full, k = 1, tie = 0) { this.reset(); this.k = k; this.tie = tie; if (!full) this.mask = 0; }
 
   /** ax/az: trailer-frame acceleration (left, forward). riders: [{x, z, hold}] with x,z in -1..1. Returns a dropped item or null. */
   step(dt, ax, az, jolt, riders) {
     let px = 0, pz = 0, hold = 0;
     for (const r of riders) { const w = r.hold ? 0.25 : 1; px += clamp(r.x, -1, 1) * w; pz += clamp(r.z, -1, 1) * w; hold += r.hold ? 1 : 0; }
-    const m = Math.min(1.7, 0.75 + 0.25 * riders.length) / Math.max(1, riders.length), grip = 1 / (1 + 0.9 * Math.min(hold, 2));
-    const t = Math.hypot(this.x, this.z), k = -6 + 8.6 * smooth(0.13, 0.4, t), c = 4.2 + 2.6 * Math.min(hold, 2);
+    const tie = 1 - 0.62 * this.tie; const m = Math.min(1.7, 0.75 + 0.25 * riders.length) / Math.max(1, riders.length), grip = tie / (1 + 0.9 * Math.min(hold, 2));
+    const t = Math.hypot(this.x, this.z), k = -6 - 5 * this.tie + 8.6 * smooth(0.13, 0.4, t), c = 4.2 + 2.6 * Math.min(hold, 2);
     this.shake = Math.max(0, this.shake - dt * 2.5) + Math.abs(jolt) * 0.5;
     const n1 = Math.sin(this.shake * 37 + this.vx * 9) * jolt, n2 = Math.cos(this.shake * 29) * jolt;
     this.vx += (k * this.x - (ax / G) * 5.4 * this.k * grip + px * m * 3 + n1 * 1.5 * grip - c * this.vx) * dt;
@@ -140,8 +144,8 @@ export function slot(i) {
 }
 
 export class Tractor {
-  constructor(track, mode = 'race', difficulty = 1) {
-    this.track = track; this.mode = mode; this.haul = mode === 'haul'; this.load = new Load(difficulty); this.riders = [];
+  constructor(track, mode = 'race', difficulty = 1, tune = STOCK) {
+    this.track = track; this.mode = mode; this.haul = mode !== 'race'; this.tune = tune; this.load = new Load(difficulty); this.riders = [];
     this.loc = {}; this.x = this.z = this.th = this.tt = 0; this.v = 0; this.vl = 0; this.steer = 0; this.phi = 0; this.boost = 0.4; this.dist = 0;
     this.y = 0; this.vy = 0; this.pitch = 0; this.roll = 0; this.tp = 0; this.tr = 0; this.yaw = 0; this.jolt = 0; this.hitForce = 0; this.boosting = false; this.stuck = 0;
     this.finished = 0; this.input = { steer: 0, gas: 0, brake: 0, boost: false }; this.drops = []; this.got = 0; this.wrong = 0;
@@ -152,21 +156,24 @@ export class Tractor {
     this.track.locate(this.x, this.z, this.track.index(s), this.loc);
   }
 
+  /** Free placement for the open world. */
+  put(x, z, th) { this.x = x; this.z = z; this.th = this.tt = th; this.v = this.vl = this.phi = this.steer = 0; this.track.locate(x, z, -1, this.loc); const a = this.axle(); this.track.locate(a.x, a.z, -1, this.aloc ??= {}); this.lastS = this.loc.s; }
+
   grid(i) { const s = -5 - i * 5.2; this.place(s, i % 2 ? -2.3 : 2.3); this.dist = s; this.lastS = this.loc.s; }
 
   hitch() { return { x: this.x - Math.sin(this.th) * HITCH, z: this.z - Math.cos(this.th) * HITCH }; }
   axle(d = TRAIL) { const h = this.hitch(); return { x: h.x - Math.sin(this.tt) * d, z: h.z - Math.cos(this.tt) * d }; }
 
   step(dt, input) {
-    const T = this.track, L = this.loc; this.input = input;
-    const off = Math.abs(L.lat) > L.hw + 0.1, mu = off ? 0.62 : 0.86, vm = VMAX[this.mode], vb = VBOOST[this.mode], v0 = this.v;
+    const T = this.track, L = this.loc, Q = this.tune; this.input = input;
+    const off = Math.abs(L.lat) > L.hw + 0.1, mu = (off ? 0.62 : 0.86) * Q.grip, vm = VMAX[this.mode] * Q.speed, vb = VBOOST[this.mode] * Q.speed, v0 = this.v;
     this.steer = damp(this.steer, clamp(input.steer, -1, 1), Math.abs(input.steer) > 0.05 ? 7 : 10, dt);
     this.boosting = !!input.boost && this.boost > 0.01 && input.gas > 0 && this.v > 2;
-    this.boost = clamp(this.boost + (this.boosting ? -0.27 : 0.012) * dt, 0, 1);
-    const top = (this.boosting ? vb : vm) * (off ? 0.8 : 1), mass = this.haul ? 0.78 + 0.22 * (1 - this.load.count / CARGO) : 1;
+    this.boost = clamp(this.boost + (this.boosting ? -0.27 * Q.burn : (T.free ? 0.03 : 0.012) * Q.refill) * dt, 0, 1);
+    const top = (this.boosting ? vb : vm) * (off ? 0.8 : 1), mass = (this.haul ? 0.78 + 0.22 * (1 - this.load.count / CARGO) : 1) * Q.pull;
     let a = 0;
     if (input.gas > 0) a += this.v < top ? (this.boosting ? 7.6 : 5.4) * mass * input.gas * Math.max(0.08, 1 - (Math.max(0, this.v) / top) ** 2.2) : -2.2;
-    if (input.brake > 0) a -= this.v > 0.4 ? 8.6 * input.brake * (this.haul ? 0.85 : 1) : this.v > -3.6 ? 3 * input.brake : 0;
+    if (input.brake > 0) a -= this.v > 0.4 ? 8.6 * Q.brake * input.brake * (this.haul ? 0.85 : 1) : this.v > -3.6 ? 3 * input.brake : 0;
     a -= this.v * 0.055 + Math.sign(this.v) * (input.gas ? 0.1 : 0.85) + (off ? this.v * 0.05 : 0);
     if (!input.gas && !input.brake && Math.abs(this.v) < 0.25) { this.v = 0; a = 0; }
     this.v += a * dt;
@@ -181,11 +188,12 @@ export class Tractor {
     this.x += (s * this.v + c * this.vl) * dt; this.z += (c * this.v - s * this.vl) * dt;
     this.hitForce = 0; this.walls(dt); this.suspension(dt);
 
+    if (T.free) { this.dist += this.v * dt; this.wrong = 0; } else {
     const prev = this.lastS ?? L.s; let ds = L.s - prev; if (ds > T.length / 2) ds -= T.length; else if (ds < -T.length / 2) ds += T.length;
-    this.dist += ds; this.lastS = L.s;
-    this.wrong = Math.cos(this.th - L.th) < -0.35 && this.v > 1 ? this.wrong + dt : 0;
+    this.dist += ds; this.lastS = L.s; }
+    if (!T.free) this.wrong = Math.cos(this.th - L.th) < -0.35 && this.v > 1 ? this.wrong + dt : 0;
     this.stuck = input.gas > 0.5 && Math.abs(this.v) < 0.7 ? this.stuck + dt : 0;
-    if (this.haul) {
+    if (this.haul && this.load.mask) {
       const d = this.load.step(dt, lat, (this.v - v0) / dt, this.jolt, this.riders);
       if (d) this.drops.push(d);
     }
@@ -193,6 +201,7 @@ export class Tractor {
   }
 
   walls(dt) {
+    if (this.track.free) return this.track.solve(this);
     const T = this.track, L = T.locate(this.x, this.z, this.loc.i ?? -1, this.loc);
     const fix = (loc, r) => (loc.lat > loc.limL - r ? loc.limL - r - loc.lat : loc.lat < -loc.limR + r ? -loc.limR + r - loc.lat : 0);
     const e = fix(L, 0.72);

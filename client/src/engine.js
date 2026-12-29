@@ -141,7 +141,8 @@ export class Engine {
     if (mob) return /Apple|Adreno \(TM\) [78]|Mali-G[67]1[05]|Immortalis/i.test(gpu) && mem >= 4 ? 'medium' : 'low';
     if (/SwiftShader|llvmpipe|Basic Render/i.test(gpu)) return 'low';
     if (/RTX|RX [6-9]\d|Apple M|Arc/i.test(gpu)) return 'high';
-    if (/Intel|UHD|Iris|Radeon\(TM\) (Vega|Graphics)/i.test(gpu)) return 'medium';
+    if (/UHD|HD Graphics/i.test(gpu)) return 'low';
+    if (/Intel|Iris|Radeon\(TM\) (Vega|Graphics)/i.test(gpu)) return 'medium';
     return cores >= 8 ? 'high' : 'medium';
   }
 

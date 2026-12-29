@@ -32,6 +32,11 @@ test('free ride: walls, monuments and the river stop a tractor at full speed', (
   }
 });
 
+test('free ride: lanes are clear of walls on the whole street network', () => {
+  let n = 0, bad = 0; for (const g of city.segs) for (let d = 1.5; d < g.L; d += 3) for (const k of [-0.45, 0, 0.45]) { const f = d / g.L, l = k * g.hw; n++; if (city.push(g.ax + (g.bx - g.ax) * f + Math.cos(g.th) * l, g.az + (g.bz - g.az) * f - Math.sin(g.th) * l, 0.95)) bad++; }
+  assert.ok(bad / n < 0.0005, `${bad} of ${n} lane points blocked`);
+});
+
 test('traffic stays on the streets and gives way', () => {
   const T = new Traffic(city, 12), m = at('market'); for (let i = 0; i < 2400; i++) T.step(1 / 60, m.x, m.z, []);
   const on = T.l.filter(q => q.on); assert.ok(on.length > 6); for (const q of on) { const l = city.locate(q.x, q.z, 0, {}); assert.ok(Math.abs(l.lat) < l.hw + 3, 'rider off the road'); }

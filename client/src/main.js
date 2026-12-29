@@ -68,7 +68,7 @@ class App {
   async link() { if (!this.cfg.guests && !this.cfg.user) { this.ui.note(this.cfg.google ? 'Sign in with Google to play online.' : 'Online play needs an account, and sign-in is not set up yet.'); return false; } try { await this.net.connect(this.profile()); return true; } catch (e) { this.ui.note(e.message); return false; } }
   async toLobby() { const was = this.phase; this.phase = 'lobby'; this.input.active = false; if ($('#dlg').open) $('#dlg').close(); if (was === 'race' || was === 'results') { await this.stage(); this.phase = 'lobby'; } this.ui.show('lobby'); }
   leave() { this.net.leave(); this.home(true); }
-  async home(quiet) { if (!quiet && this.net.room) this.net.leave(); this.paused = false; this.input.active = false; if ($('#dlg').open) $('#dlg').close(); if (this.phase !== 'menu') await this.stage(); this.phase = 'menu'; this.ui.menu(); this.ui.show('menu'); this.audio.ctx?.resume(); }
+  async home(quiet) { if (!quiet && this.net.room) this.net.leave(); this.paused = false; this.input.active = false; if ($('#dlg').open) $('#dlg').close(); const slow = this.locked > 20 && this.set.quality === 'auto' && this.auto !== 'low'; this.locked = 0; if (slow) this.stepDown(); if (this.phase !== 'menu') await this.stage(); this.phase = 'menu'; this.ui.menu(); this.ui.show('menu'); this.audio.ctx?.resume(); }
 
   row(e, f) { const R = this.net.room, n = id => R?.players.find(p => p.pid === id)?.name; return { name: e.def.name || 'You', crew: e.def.riders.map(n).filter(Boolean).join(', '), me: e === this.game.mine, ...f }; }
   prize(place) { const g = this.game, d = (Date.now() - this.raceFrom) > 20000; return d ? this.garage.do({ do: 'race', place, metres: Math.round(g.track.length * g.laps), haul: g.haul }).then(r => r.paid || 0) : Promise.resolve(0); }
@@ -87,12 +87,12 @@ class App {
     this.owed -= dt - this.step;
     if (!this.paused) this.game.update(dt);
     this.engine.render(this.paused ? 0 : dt);
-    this.engine.tune(raw * 1000);
+    this.engine.tune(raw * 1000); if (this.phase === 'race') this.locked = (this.locked || 0) + (this.engine.half ? raw : -raw * 0.5);
     if (this.phase === 'race' && !this.game.cfg.online && !this.soloEnd && this.game.mine && this.game.mine.def.eid in this.game.fin) { this.soloEnd = true; setTimeout(() => this.phase === 'race' && this.soloResults(), 3400); }
     if (this.phase === 'menu' && this.engine.half && this.set.quality === 'auto' && this.auto !== 'low') this.stepDown();
   }
 
-  /** Auto quality: if this device cannot hold 60 in the menu, use the next tier down and remember it. */
+  /** Auto quality: if this device cannot keep up in the menu or during a ride, use the next tier down and remember it. */
   stepDown() { const o = Object.keys(QUALITY); this.auto = o[o.indexOf(this.auto) - 1]; this.save({ autoTier: this.auto }); this.quality(); this.engine.skyName = null; this.restage(); }
 
   signIn() { location.href = '/api/auth/google?proto=' + location.protocol.slice(0, -1); }

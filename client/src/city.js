@@ -63,7 +63,7 @@ export class City {
     for (const e of this.eg.get(key(x, z)) || []) { const ex = e[2] - e[0], ez = e[3] - e[1], t = clamp(((x + px - e[0]) * ex + (z + pz - e[1]) * ez) / (ex * ex + ez * ez || 1), 0, 1); hit(e[0] + ex * t, e[1] + ez * t, r); }
     const c = Math.floor(x / S), d = Math.floor(z / S); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const l = this.posts.get((c + i) * 4096 + d + j); if (l) for (const q of l) if (Math.abs(q[0] - x) < 2 && Math.abs(q[1] - z) < 2) hit(q[0], q[1], q[2] + r); }
     for (const q of this.rounds) hit(q[0], q[1], q[2] + r);
-    const bx = this.bankX(z) - 1.2 - r - x - px; if (bx < 0) { px += bx; n++; } const [X0, Z0, Z1] = this.bounds; if (x + px < X0 + 4) { px = X0 + 4 - x; n++; } if (z + pz < Z0 + 4) { pz = Z0 + 4 - z; n++; } if (z + pz > Z1 - 4) { pz = Z1 - 4 - z; n++; }
+    const bx = this.bankX(z) - 1.2 - r - x - px; if (bx < 0) { px += bx; n++; } const [X0, Z0, Z1] = this.bounds; if (x + px < X0 - 7) { px = X0 - 7 - x; n++; } if (z + pz < Z0 - 7) { pz = Z0 - 7 - z; n++; } if (z + pz > Z1 + 7) { pz = Z1 + 7 - z; n++; }
     return n ? [px, pz] : null;
   }
 

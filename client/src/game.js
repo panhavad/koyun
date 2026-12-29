@@ -85,13 +85,20 @@ export class Game {
       if (!this.free && !done && t.dist >= this.laps * this.track.length) { const ms = Math.round(now - this.at), lost = this.haul ? CARGO - t.load.count : 0; if (this.cfg.online) { this.net.send({ t: 'finish', eid: e.def.eid, ms, lost }); this.fin[e.def.eid] = { eid: e.def.eid, ms, lost, total: ms + lost * LOST_MS }; } else this.finish({ eid: e.def.eid, ms, lost, total: ms + lost * LOST_MS }); if (me) { this.audio.win(); this.ui.count('finish'); } }
     }
     if (this.cfg.online && (this.sendT = (this.sendT || 0) - dt) < 0) { this.sendT = 1 / 15; for (const e of this.ents) if (e.own) { e.t.horning = e.horn > 0; this.net.snapshot(e.def.eid, e.t, e.t.riders); } if (!this.mine.own && this.role === 'rider') this.net.lean(this.mine.def.eid, inp.x, inp.z, inp.hold); }
-    this.lean = inp; this.jobs.update(dt); this.pose(dt); if (this.traffic) this.drawCars(); this.camera(dt); this.effects(dt, live); this.fx.update(dt); this.hud(live, now);
+    this.lean = inp; if (this.free && this.role === 'driver' && live) this.unwedge(dt, inp); this.jobs.update(dt); this.pose(dt); if (this.traffic) this.drawCars(); this.camera(dt); this.effects(dt, live); this.fx.update(dt); this.hud(live, now);
   }
 
   remoteLean(e, i) { const r = this.net.inputs.get(e.def.eid + ':' + i); return r && performance.now() - r.at < 1500 ? r : { x: 0, z: 0, hold: false }; }
   finish(f) { this.fin[f.eid] = f; this.ui.finished?.(f); }
 
   ghost(e, dt) { const s = this.net.sample(e.def.eid), t = e.t; if (!s) return; Object.assign(t, { x: s.x, z: s.z, th: s.th, tt: s.tt, v: s.v, vl: s.vl, steer: s.steer, phi: s.phi, dist: s.dist, boost: s.boost, boosting: !!(s.fl & 4) }); t.yaw = s.v * Math.sin(s.phi) / TRAIL; t.input = { gas: s.fl & 1, brake: s.fl & 2 ? 1 : 0, steer: s.steer }; t.load.x = s.lx; t.load.z = s.lz; t.load.mask = s.mask; e.rl = s.riders; if (s.fl & 8 && !(e.horn > 0)) { this.audio.horn(e.def.look.h); e.horn = 0.5; } this.track.locate(t.x, t.z, t.loc.i ?? -1, t.loc); const a = t.axle(); this.track.locate(a.x, a.z, t.loc.i, t.aloc); if (dt > 0) t.suspension(dt); }
+
+  /** Trying to drive but going nowhere for a few seconds: put the tractor back on the nearest street, load intact. */
+  unwedge(dt, inp) {
+    const t = this.mine.t, w = (this.wedge ||= { x: t.x, z: t.z, s: 0 });
+    if (!(inp.gas || inp.brake) || Math.hypot(t.x - w.x, t.z - w.z) > 2.5) { if (inp.gas || inp.brake || w.s < 1) Object.assign(w, { x: t.x, z: t.z, s: 0 }); return; }
+    if ((w.s += dt) > 4.5) { this.reset(); Object.assign(w, { x: t.x, z: t.z, s: 0 }); this.ui.toast('Back on the road'); }
+  }
 
   honk() { if (this.state !== 'race' || this.mine.horn > 0) return; this.mine.horn = 0.5; this.audio.horn(this.mine.def.look.h); }
 

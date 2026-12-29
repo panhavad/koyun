@@ -1,0 +1,22 @@
+{
+  "name": "koyun",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KOYUN - Phnom Penh walking-tractor racing. Client-heavy Three.js game with a tiny relay server.",
+  "scripts": {
+    "dev": "node server/index.js --dev",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "test": "node --test server/*.test.js client/src/*.test.js"
+  },
+  "dependencies": { "jose": "^6.3.0", "ws": "^8.23.0" },
+  "devDependencies": {
+    "@fontsource/barlow-condensed": "^5.2.0",
+    "@fontsource/moul": "^5.2.0",
+    "@fontsource/noto-sans-khmer": "^5.2.0",
+    "three": "^0.188.0",
+    "vite": "^8.4.0"
+  }
+}
+

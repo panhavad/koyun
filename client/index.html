@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>KOYUN: Phnom Penh Tractor Grand Prix</title>
+<meta name="description" content="Race Cambodian walking tractors through the real streets of Phnom Penh. Solo, or with up to six friends.">
+<meta name="theme-color" content="#0e3459">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="gl" aria-label="Game view"></canvas>
+
+<div id="boot"><div class="plate"><b lang="km">គោយន្ត</b><span>KOYUN</span></div><div class="bar"><i id="boot-bar"></i></div><p id="boot-msg">Loading</p></div>
+
+<main id="menu" class="panel" hidden></main>
+<section id="lobby" class="panel" hidden></section>
+<div id="corner" hidden></div>
+
+<div id="hud" hidden>
+  <div class="hud-tl"><div class="pos"><b id="h-pos">1</b><span id="h-of">/6</span></div><div class="lap"><span id="h-lap">Lap 1/1</span><span id="h-time">0:00.0</span></div></div>
+  <ol id="h-list"></ol>
+  <canvas id="h-map" width="320" height="320"></canvas>
+  <div id="h-load" hidden><div class="dial"><i class="safe"></i><i class="warn"></i><b id="h-tilt"></b><b id="h-lean"></b></div><span id="h-cargo">12/12 cargo</span></div>
+  <div id="h-speed"><svg viewBox="0 0 200 130" aria-hidden="true"><path class="g0" d="M22 112A82 82 0 1 1 178 112"/><path class="g1" id="h-boost" pathLength="100" d="M22 112A82 82 0 1 1 178 112"/><g id="h-ticks"></g><line id="h-needle" x1="100" y1="96" x2="100" y2="34"/><circle cx="100" cy="96" r="7"/></svg><b id="h-kmh">0</b><span>km/h</span></div>
+  <div id="h-count"></div><div id="h-toast" role="status"></div><div id="h-warn"></div><div id="h-role"></div>
+  <div class="hud-tr"><button id="b-cam" title="Camera (C)">View</button><button id="b-pause" title="Menu (Esc)">Menu</button></div>
+</div>
+
+<div id="touch" hidden>
+  <div id="stick"><i></i></div>
+  <div class="tr"><button id="t-reset">Reset</button><button id="t-cam">View</button><button id="t-horn">Horn</button></div>
+  <button id="t-boost">Boost</button><button id="t-brake">Brake</button><button id="t-gas">Gas</button><button id="t-hold">Hold</button>
+</div>
+
+<section id="results" class="panel" hidden></section>
+<dialog id="dlg"></dialog>
+<div id="note" role="alert"></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

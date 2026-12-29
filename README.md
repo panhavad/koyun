@@ -1,0 +1,65 @@
+# KOYUN (គោយន្ត)
+
+Race Cambodian walking tractors through the real streets of Phnom Penh, solo or with up to six players.
+
+![Racing on Sisowath Quay](docs/race.jpg)
+
+## Modes
+
+- **Race.** Six tractors, first across the line. AI fills the empty seats.
+- **Haul.** One player drives while riders stand on the trailer and lean against the tilt so the load stays on. Each lost item adds 4 seconds. Up to three crews can race each other, and AI covers any missing driver or rider.
+
+| | Drive | Ride (Haul) |
+|---|---|---|
+| Keyboard | WASD or arrows, Shift boost, Space brake, R reset, C view, H horn | WASD lean, Space brace |
+| Phone | Left stick, Gas, Brake, Boost, optional tilt steering | Left stick leans, Hold braces |
+
+## Deploy
+
+The compose file joins an existing external network called `tunnel_net`, publishes no ports, and listens on port 80 inside the container.
+
+```sh
+docker network create tunnel_net   # only if it does not exist yet
+docker compose up -d --build
+docker compose logs koyun          # shows the generated admin password on first start
+```
+
+Point your tunnel at `http://koyun:80`. WebSockets use the same address at `/ws`. To choose the first admin password yourself, put `ADMIN_PASSWORD=...` in `.env` before the first start.
+
+Settings, best times and player records live in the `koyun_data` volume.
+
+## Set up Google sign-in
+
+1. Open `/admin` and sign in with the admin password.
+2. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an OAuth client ID of type **Web application** and add your public address (for example `https://koyun.example.com`) under **Authorised JavaScript origins**.
+3. Paste the client ID into the admin page, turn sign-in on, and list your own address under **Admin Google accounts** so you can use Google to open `/admin` later.
+
+No client secret is needed. The admin page also controls guests, room size, laps, sky, AI skill, load difficulty and the menu announcement, and it can close rooms.
+
+Forgot the admin password? Stop the container, remove the `admin` entry from `/data/koyun.json`, and start it again.
+
+## Develop
+
+```sh
+npm install
+npm run dev    # http://localhost:5210, prints an admin password on first run
+npm test
+```
+
+| Path | What it does |
+|---|---|
+| `client/src/physics.js` | Tractor, trailer, load, AI. No rendering, so node can test it |
+| `client/src/engine.js` | Renderer, sky, cascaded sun shadows, AO, reflections, bloom, light shafts, ACES, grain, adaptive resolution |
+| `client/src/world.js`, `landmarks.js` | Builds the city in the browser from `assets/map.json` |
+| `client/src/net.js` | Snapshots, interpolation, clock sync, reconnect |
+| `server/` | Static files, sign-in, admin, rooms and message relay. It runs no physics |
+| `tools/` | Offline asset pipeline (`map.mjs`, `assets.mjs`, `models.mjs`) and browser checks |
+
+Because each player's browser simulates its own tractor, the server only checks that finish times are possible. That suits playing with friends. It would not stop a determined cheat.
+
+## Credits
+
+- Map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL
+- Materials, skies and props: [Poly Haven](https://polyhaven.com), CC0
+- Characters: [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox), MIT
+- Fonts: Moul, Noto Sans Khmer, Barlow Condensed, OFL

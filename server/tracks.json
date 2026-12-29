@@ -1,0 +1,20 @@
+[
+ {
+  "id": "riverside",
+  "name": "Riverside",
+  "km": "ដងទន្លេ",
+  "length": 3968
+ },
+ {
+  "id": "capital",
+  "name": "Grand Capital",
+  "km": "រាជធានី",
+  "length": 5630
+ },
+ {
+  "id": "market",
+  "name": "Phsar Thmei",
+  "km": "ផ្សារធំថ្មី",
+  "length": 2858
+ }
+]

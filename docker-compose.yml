@@ -1,0 +1,25 @@
+services:
+  koyun:
+    build: .
+    image: koyun:latest
+    container_name: koyun
+    restart: unless-stopped
+    environment:
+      PORT: "80"
+      # Used on the first start only. Leave empty to have one generated and printed in the log.
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    volumes:
+      - koyun_data:/data
+    networks:
+      - tunnel_net
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  koyun_data:
+
+networks:
+  tunnel_net:
+    external: true

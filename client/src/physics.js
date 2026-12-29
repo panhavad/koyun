@@ -18,7 +18,43 @@ export const TRAIL = 4.05;      // hitch to trailer axle
 export const TAIL = 1.15;       // trailer axle to tail board
 export const CARGO = 12;
 export const LOST_MS = 4000;
-const VMAX = { race: 17.2, haul: 13.4, free: 16.4 }, VBOOST = { race: 22.4, haul: 16.4, free: 21 };
+/** True footprints from the models, as half length and half width. `z` is the centre ahead of the axle (head) or hitch (trailer). */
+export const HEAD = { z: 0.22, l: 0.86, w: 0.69 }, DECK = { z: -2.5, l: 2.76, w: 1.02 };
+
+/** Do two turned boxes {x, z, s, c, l, w} overlap? If so, `out` holds the shortest way (nx, nz, p) to move `a` clear of `b`. */
+export function overlap(a, b, out = {}) {
+  const dx = a.x - b.x, dz = a.z - b.z, R = a.l + a.w + b.l + b.w; if (dx * dx + dz * dz > R * R) return false;
+  let best = 1e9;
+  for (let k = 0; k < 4; k++) {
+    const q = k < 2 ? a : b, ax = k % 2 ? q.c : q.s, az = k % 2 ? -q.s : q.c, d = dx * ax + dz * az;
+    const p = a.l * Math.abs(a.s * ax + a.c * az) + a.w * Math.abs(a.c * ax - a.s * az) + b.l * Math.abs(b.s * ax + b.c * az) + b.w * Math.abs(b.c * ax - b.s * az) - Math.abs(d);
+    if (p <= 0) return false;
+    if (p < best) { best = p; const g = d < 0 ? -1 : 1; out.nx = ax * g; out.nz = az * g; }
+  }
+  out.p = best; return true;
+}
+export const boxAt = (x, z, th, l, w, dz = 0, o = {}) => { o.s = Math.sin(th); o.c = Math.cos(th); o.x = x + o.s * dz; o.z = z + o.c * dz; o.l = l; o.w = w; return o; };
+const _o = {};
+
+/**
+ * No two vehicles may share the same space. Runs after every physics step and repeats until all pairs are apart.
+ * `own(t)` says whether this client may move a tractor; against a friend's tractor only yours gives way.
+ */
+export function settle(list, own = () => true) {
+  let busy = true;
+  for (let k = 0; k < 5 && busy; k++) {
+    busy = false;
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const a = list[i], b = list[j]; if (Math.abs(a.x - b.x) > 14 || Math.abs(a.z - b.z) > 14) continue;
+      const A = own(a), B = own(b); if (!A && !B) continue;
+      const m = !B ? 1 : !A ? 0 : a.pinned === b.pinned ? 0.5 : a.pinned ? 0 : 1; if (a.shove(b, m, B ? 1 - m : 0)) { busy = true; a.moved = A; b.moved = B; }
+    }
+    for (const t of list) if (t.moved) { const { x, z } = t; t.walls(0); t.pinned = Math.hypot(t.x - x, t.z - z) > 1e-3; t.moved = false; }
+  }
+  for (const t of list) t.pinned = false;
+}
+
+export const VMAX = { race: 17.2, haul: 13.4, free: 16.4 }, VBOOST = { race: 22.4, haul: 16.4, free: 21 };
 export const STOCK = { speed: 1, pull: 1, grip: 1, brake: 1, burn: 1, refill: 1, strap: 1 };
 
 export class Track {
@@ -148,7 +184,7 @@ export class Tractor {
     this.track = track; this.mode = mode; this.haul = mode !== 'race'; this.tune = tune; this.load = new Load(difficulty); this.riders = [];
     this.loc = {}; this.x = this.z = this.th = this.tt = 0; this.v = 0; this.vl = 0; this.steer = 0; this.phi = 0; this.boost = 0.4; this.dist = 0;
     this.y = 0; this.vy = 0; this.pitch = 0; this.roll = 0; this.tp = 0; this.tr = 0; this.yaw = 0; this.jolt = 0; this.hitForce = 0; this.boosting = false; this.stuck = 0;
-    this.finished = 0; this.input = { steer: 0, gas: 0, brake: 0, boost: false }; this.drops = []; this.got = 0; this.wrong = 0;
+    this.finished = 0; this.input = { steer: 0, gas: 0, brake: 0, boost: false }; this.drops = []; this.got = 0; this.wrong = 0; this.pinned = this.moved = false; this.boxes = [{}, {}];
   }
 
   place(s, lat) {
@@ -162,6 +198,8 @@ export class Tractor {
   grid(i) { const s = -5 - i * 5.2; this.place(s, i % 2 ? -2.3 : 2.3); this.dist = s; this.lastS = this.loc.s; }
 
   hitch() { return { x: this.x - Math.sin(this.th) * HITCH, z: this.z - Math.cos(this.th) * HITCH }; }
+  /** Current boxes: [head, trailer]. */
+  hull() { const h = this.hitch(); boxAt(this.x, this.z, this.th, HEAD.l, HEAD.w, HEAD.z, this.boxes[0]); boxAt(h.x, h.z, this.tt, DECK.l, DECK.w, DECK.z, this.boxes[1]); return this.boxes; }
   axle(d = TRAIL) { const h = this.hitch(); return { x: h.x - Math.sin(this.tt) * d, z: h.z - Math.cos(this.tt) * d }; }
 
   step(dt, input) {
@@ -214,7 +252,7 @@ export class Tractor {
     if (e2) { this.x += Math.cos(A.th) * e2 * 0.5; this.z -= Math.sin(A.th) * e2 * 0.5; this.tt = wrapA(this.tt - Math.atan2(e2, TRAIL) * 0.6 * Math.cos(this.tt - A.th)); this.v *= 1 - 0.5 * dt; }
     for (const o of T.obstacles) {
       if (Math.abs(o.x - this.x) > 8 || Math.abs(o.z - this.z) > 8) continue;
-      this.bump(o.x, o.z, o.r, 0.72, this.x, this.z, 0, o); this.bump(o.x, o.z, o.r, 0.85, ax.x, ax.z, 1, o);
+      this.bump(o.x, o.z, o.r, 0.72, this.x, this.z, 0, o); this.bump(o.x, o.z, o.r, 0.9, ax.x, ax.z, 1, o); const f = this.axle(1.1); this.bump(o.x, o.z, o.r, 0.9, f.x, f.z, 1, o);
     }
   }
 
@@ -225,19 +263,17 @@ export class Tractor {
     else { const side = nx * Math.cos(this.tt) - nz * Math.sin(this.tt); this.tt = wrapA(this.tt - (pen * side / TRAIL) * 0.9); this.v *= 0.985; this.hitForce = Math.max(this.hitForce, Math.abs(this.v) * 0.2); }
   }
 
-  /** Push out of another tractor. `share` is how much of the overlap this client resolves. */
-  collide(o, share) {
-    if (Math.abs(o.x - this.x) > 14 || Math.abs(o.z - this.z) > 14) return;
-    const A = [[this.x, this.z, 0.78, 0], this.c(1.9), this.c(TRAIL)], ho = { x: o.x - Math.sin(o.th) * HITCH, z: o.z - Math.cos(o.th) * HITCH };
-    const B = [[o.x, o.z, 0.78], ...[1.9, TRAIL].map(d => [ho.x - Math.sin(o.tt) * d, ho.z - Math.cos(o.tt) * d, 0.98])];
-    for (const a of A) for (const b of B) {
-      const dx = a[0] - b[0], dz = a[1] - b[1], d = Math.hypot(dx, dz), pen = a[2] + b[2] - d; if (pen <= 0 || d < 1e-4) continue;
-      const nx = dx / d, nz = dz / d; this.x += nx * pen * share; this.z += nz * pen * share;
-      const rvx = Math.sin(this.th) * this.v - Math.sin(o.th) * o.v, rvz = Math.cos(this.th) * this.v - Math.cos(o.th) * o.v, vn = rvx * nx + rvz * nz;
-      if (vn < 0) { this.v += vn * (Math.sin(this.th) * nx + Math.cos(this.th) * nz) * -0.55; this.vl += -vn * (Math.cos(this.th) * nx - Math.sin(this.th) * nz) * 0.4; this.hitForce = Math.max(this.hitForce, -vn); }
+  /** Moves two overlapping tractors apart, `mine` and `theirs` being the share each one gives way, and trades speed on impact. */
+  shove(o, mine, theirs) {
+    let hit = false;
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+      if (!overlap(this.hull()[i], o.hull()[j], _o)) continue; const { nx, nz } = _o, p = _o.p + 1e-3; hit = true;
+      this.x += nx * p * mine; this.z += nz * p * mine; o.x -= nx * p * theirs; o.z -= nz * p * theirs;
+      const vn = (Math.sin(this.th) * this.v - Math.sin(o.th) * o.v) * nx + (Math.cos(this.th) * this.v - Math.cos(o.th) * o.v) * nz; if (vn >= 0) continue;
+      for (const [t, g, w] of [[this, -vn, mine], [o, vn, theirs]]) { if (!w) continue; const S = Math.sin(t.th), C = Math.cos(t.th); t.v += g * (S * nx + C * nz) * 0.55; t.vl = clamp(t.vl + g * (C * nx - S * nz) * 0.4, -4, 4); t.hitForce = Math.max(t.hitForce, -vn); }
     }
+    return hit;
   }
-  c(d) { const p = this.axle(d); return [p.x, p.z, 0.98, 1]; }
 
   suspension(dt) {
     const T = this.track, L = this.loc, A = this.aloc, w = 0.52, hs = (l, o) => T.height(l.s, l.lat + o, l.hw);

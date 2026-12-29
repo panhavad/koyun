@@ -58,7 +58,7 @@ export class People {
   /** Small groups of people around named places in the open city. */
   folk(city, world, density) {
     const R = rng(77), geos = (this.baked ||= AVATARS.flatMap(k => [0, 1].map(i => ({ geo: bake(this.src[k].lo, i), mat: this.src[k].still })))), lists = geos.map(() => []);
-    const one = (x, z, th) => { const l = city.locate(x, z, 0, {}); if (Math.abs(l.lat) - l.hw < 0.7 || city.push(x, z, 0.35)) return; lists[Math.floor(R() * lists.length)].push(M4(x, Math.abs(l.lat) - l.hw < 2.2 ? 0.165 : 0.02, z, 0, th, 0, 0.94 + R() * 0.1)); };
+    const one = (x, z, th) => { const l = city.locate(x, z, 0, {}); if (Math.abs(l.lat) - l.hw < 0.7 || city.push(x, z, 0.35)) return; city.post(x, z, 0.26); lists[Math.floor(R() * lists.length)].push(M4(x, Math.abs(l.lat) - l.hw < 2.2 ? 0.165 : 0.02, z, 0, th, 0, 0.94 + R() * 0.1)); };
     for (const p of city.places) for (let i = 0; i < 34 * density; i++) { const sd = R() < 0.5 ? 1 : -1, d = (R() - 0.5) * 60, lat = sd * (p.hw + 0.8 + R() * 1.3); one(p.x + Math.sin(p.th) * d + Math.cos(p.th) * lat, p.z + Math.cos(p.th) * d - Math.sin(p.th) * lat, p.th - sd * Math.PI / 2 + (R() - 0.5) * 2); }
     for (let i = 0; i < 700 * density; i++) { const k = Math.floor(R() * city.n), sd = R() < 0.5 ? 1 : -1, lat = sd * (city.hw[k] + 0.8 + R() * 1.2); one(city.x[k] + Math.cos(city.th[k]) * lat, city.z[k] - Math.sin(city.th[k]) * lat, R() * 6.28); }
     lists.forEach((l, i) => world.scatter.add(l.map(m => [m]), [[geos[i].geo, geos[i].mat]], null, { range: 80, casts: density >= 1 }));

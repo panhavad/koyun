@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { Track, Tractor, Bot, AutoRider, Grip, BRACE, REST, CARGO } from './physics.js';
+import { Track, Tractor, Bot, AutoRider, Grip, settle, overlap, BRACE, REST, CARGO } from './physics.js';
 
 const map = JSON.parse(fs.readFileSync(new URL('../public/assets/map.json', import.meta.url)));
 const DT = 1 / 60;
@@ -9,26 +9,27 @@ const DT = 1 / 60;
 function race(def, mode, { skill = 0.92, rider = true, n = 1 } = {}) {
   const T = new Track(def); T.populate(1234);
   const cars = Array.from({ length: n }, (_, i) => { const t = new Tractor(T, mode); t.grid(i); t.bot = new Bot(t, skill, i + 1); const r = new AutoRider(0.85, i + 1); if (mode === 'haul' && rider) t.riders = [r]; t.auto = r; return t; });
-  let time = 0, resets = 0;
+  let time = 0, resets = 0, deepest = 0; const hit = {};
   while (time < 900 && cars.some(c => !c.finished)) {
     time += DT;
     for (const c of cars) {
       if (c.finished) continue;
       const before = c.stuck; c.auto.update(DT, c.load); c.step(DT, c.bot.drive(DT, cars.filter(o => !o.finished))); if (before > 3.9 && c.stuck === 0) resets++;
-      for (const o of cars) if (o !== c && !o.finished) c.collide(o, 0.5);
       assert.ok(Number.isFinite(c.x + c.z + c.v + c.th), 'state stays finite');
       if (c.dist >= T.length) c.finished = time;
     }
+    const on = cars.filter(c => !c.finished); settle(on); for (let i = 0; i < on.length; i++) for (let j = i + 1; j < on.length; j++) for (const a of on[i].hull()) for (const b of on[j].hull()) if (overlap(a, b, hit)) deepest = Math.max(deepest, hit.p);
   }
-  return { T, cars, resets };
+  return { T, cars, resets, deepest };
 }
 
 for (const def of map.tracks) {
   test(`${def.id}: a full field of six finishes cleanly`, () => {
-    const { T, cars, resets } = race(def, 'race', { n: 6 });
+    const { T, cars, resets, deepest } = race(def, 'race', { n: 6 });
     const times = cars.map(c => c.finished);
-    console.log(`  ${def.id} ${T.length.toFixed(0)}m  ${times.map(t => t.toFixed(0)).join('s ')}s  avg ${(T.length / times[0] * 3.6).toFixed(0)} km/h  resets ${resets}`);
+    console.log(`  ${def.id} ${T.length.toFixed(0)}m  ${times.map(t => t.toFixed(0)).join('s ')}s  avg ${(T.length / times[0] * 3.6).toFixed(0)} km/h  resets ${resets}  deepest overlap ${(deepest * 100).toFixed(1)} cm`);
     assert.ok(times.every(t => t > 0), 'everyone finishes');
+    assert.ok(deepest < 0.05, 'tractors never share the same space');
     assert.ok(resets <= 2, 'the corridor does not trap tractors');
     assert.ok(Math.min(...times) * 1000 > (def.length / 23) * 1000, 'bots stay under the server speed gate');
   });

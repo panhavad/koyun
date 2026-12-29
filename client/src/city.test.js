@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { City, Traffic, pathLength } from './city.js';
-import { Tractor, STOCK, clamp, wrapA } from './physics.js';
+import { Tractor, settle, overlap, STOCK, clamp, wrapA } from './physics.js';
 import { act, cleanGarage, freshGarage, jobPay, upgradePrice, tuning, CARGO_TYPES, DESIGN } from '../../shared/economy.js';
 
 const load = n => JSON.parse(fs.readFileSync(new URL('../public/assets/' + n, import.meta.url)));
-const city = new City(load('city.json'), load('map.json')), at = id => city.places.find(p => p.id === id);
+const city = new City(load('city.json'), load('map.json')), at = id => city.places.find(p => p.id === id), parked = city.park(), out = {};
+const depth = (A, B) => { let d = 0; for (const a of A) for (const b of B) if (overlap(a, b, out)) d = Math.max(d, out.p); return d; };
 
 /** A plain driver that follows the GPS line. */
 function drive(from, to, tune = STOCK, tie = 0.56) {
@@ -14,7 +15,8 @@ function drive(from, to, tune = STOCK, tie = 0.56) {
   t.put(from.x, from.z, Math.atan2(r[1][0] - r[0][0], r[1][1] - r[0][1])); t.load.fill(true, 1, tie);
   while (time < 600 && Math.hypot(to.x - t.x, to.z - t.z) > 9) {
     while (k < r.length - 1 && Math.hypot(r[k][0] - t.x, r[k][1] - t.z) < 7 + t.v * 0.35) k++;
-    const g = r[k], e = wrapA(Math.atan2(g[0] - t.x, g[1] - t.z) - t.tt - t.phi * 0.5), lim = Math.abs(e) > 0.25 ? 4.5 : Math.min(16, 4.5 + Math.hypot(g[0] - t.x, g[1] - t.z) * 0.16); if (t.stuck > 1) back = 80;
+    const g = r[k]; let e = wrapA(Math.atan2(g[0] - t.x, g[1] - t.z) - t.tt - t.phi * 0.5), dodge = 0;
+    for (const b of city.near(t.x, t.z)) { const dx = b.x - t.x, dz = b.z - t.z, f = dx * Math.sin(t.th) + dz * Math.cos(t.th), l = dx * Math.cos(t.th) - dz * Math.sin(t.th); if (f > -6 && f < 13 && Math.abs(l) < 2.6) dodge = t.loc.lat > 0 === Math.cos(t.th - t.loc.th) > 0 ? -0.45 : 0.45; } if (dodge) e = dodge; const lim = Math.abs(e) > 0.25 ? 4.5 : Math.min(16, 4.5 + Math.hypot(g[0] - t.x, g[1] - t.z) * 0.16); if (t.stuck > 1) back = 80;
     t.step(1 / 60, back-- > 0 ? { steer: -Math.sign(e), gas: 0, brake: 1 } : { steer: clamp(e * 2.4, -1, 1), gas: t.v < lim ? 1 : 0, brake: t.v > lim + 1.5 ? 0.7 : 0 }); time += 1 / 60;
   }
   return { time, kept: t.load.count, there: time < 600, metres: pathLength(r) };
@@ -35,6 +37,35 @@ test('free ride: walls, monuments and the river stop a tractor at full speed', (
 test('free ride: lanes are clear of walls on the whole street network', () => {
   let n = 0, bad = 0; for (const g of city.segs) for (let d = 1.5; d < g.L; d += 3) for (const k of [-0.45, 0, 0.45]) { const f = d / g.L, l = k * g.hw; n++; if (city.push(g.ax + (g.bx - g.ax) * f + Math.cos(g.th) * l, g.az + (g.bz - g.az) * f - Math.sin(g.th) * l, 0.95)) bad++; }
   assert.ok(bad / n < 0.0005, `${bad} of ${n} lane points blocked`);
+});
+
+test('parked vehicles stand clear of walls, junctions and each other', () => {
+  assert.ok(parked.length > 100, String(parked.length)); const all = [...city.bg.values()].flat(); for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) if (Math.abs(all[i].x - all[j].x) < 6) assert.equal(depth([all[i]], [all[j]]), 0);
+});
+
+test('a parked car stops a tractor head-on and at an angle', () => {
+  for (const p of parked.filter(q => q.k === 'car').slice(0, 30)) for (const turn of [0, 0.35]) {
+    const t = new Tractor(city, 'free', 1, tuning({ engine: 5 })), th = p.th + turn; t.put(p.x - Math.sin(th) * 14, p.z - Math.cos(th) * 14, th); t.load.fill(false); let worst = 0;
+    for (let i = 0; i < 400; i++) { t.step(1 / 80, { steer: i > 200 ? 1 : 0, gas: 1, brake: 0, boost: true }); if (i > 40) worst = Math.max(worst, depth(t.hull(), [...city.near(t.x, t.z)])); } assert.ok(worst < 0.3, `${worst.toFixed(2)} m into a car`);
+  }
+});
+
+test('two tractors ramming each other never share the same space', () => {
+  const p = at('monivong'), mk = d => { const t = new Tractor(city, 'free', 1, tuning({ engine: 5, boost: 5 })), l = city.locate(p.x + Math.sin(p.th) * d, p.z + Math.cos(p.th) * d, -1, {}); t.put(l.x, l.z, d > 0 ? p.th + Math.PI : p.th); t.load.fill(false); return t; };
+  for (const steer of [0, 0.4, -1]) for (const mine of [false, true]) { const a = mk(-22), b = mk(22); let worst = 0, met = false; for (let i = 0; i < 900; i++) { a.step(1 / 80, { steer: i > 150 ? steer : 0, gas: 1, brake: 0, boost: true }); b.step(1 / 80, { steer: 0, gas: 1, brake: 0, boost: true }); settle([a, b], mine ? t => t === a : undefined); met ||= Math.hypot(a.x - b.x, a.z - b.z) < 4; worst = Math.max(worst, depth(a.hull(), b.hull())); } assert.ok(met); assert.ok(worst < 0.05, `overlap ${worst.toFixed(2)} m`); }
+});
+
+test('traffic never overlaps itself, parked vehicles or a tractor driving through it', () => {
+  for (const id of ['market', 'quay', 'monivong']) {
+    const T = new Traffic(city, 16, 5), p = at(id), t = new Tractor(city), r = [...city.route(p.x, p.z, at('independence').x, at('independence').z)]; t.put(p.x, p.z, Math.atan2(r[1][0] - r[0][0], r[1][1] - r[0][1])); t.load.fill(false); let k = 1, worst = 0, ram = 0, knocks = 0, moving = 0, seen = 0, far = 0;
+    for (let i = 0; i < 60 * 90; i++) {
+      T.step(1 / 60, t.x, t.z, [t]); while (k < r.length - 1 && Math.hypot(r[k][0] - t.x, r[k][1] - t.z) < 9) k++; const q = T.l.filter(o => o.on).sort((a, b) => Math.hypot(a.x - t.x, a.z - t.z) - Math.hypot(b.x - t.x, b.z - t.z))[0], g = i % 900 > 500 && q ? [q.x, q.z] : r[k];
+      t.step(1 / 60, { steer: clamp(wrapA(Math.atan2(g[0] - t.x, g[1] - t.z) - t.tt - t.phi * 0.5) * 2.4, -1, 1), gas: t.v < 9 ? 1 : 0, brake: 0 }); T.hit(t); if (T.l.some(o => o.push === 1.4)) knocks++;
+      const on = T.l.filter(o => o.on); for (let a = 0; a < on.length; a++) { seen++; if (on[a].v > 1) moving++; for (let b = a + 1; b < on.length; b++) worst = Math.max(worst, depth([on[a].b], [on[b].b])); worst = Math.max(worst, depth([on[a].b], [...city.near(on[a].x, on[a].z)])); const d = depth([on[a].b], t.hull()); ram = Math.max(ram, d); }
+    }
+    console.log(`  ${id}: rider overlap ${(worst * 100).toFixed(1)} cm, against the tractor ${(ram * 100).toFixed(1)} cm, moving ${Math.round(moving / seen * 100)}%, about ${(seen / 5400).toFixed(1)} riders`);
+    assert.ok(knocks > 5, 'the test really drives into riders'); assert.ok(worst < 0.02 && ram < 0.12); assert.ok(moving / seen > 0.6, 'traffic keeps flowing');
+  }
 });
 
 test('traffic stays on the streets and gives way', () => {

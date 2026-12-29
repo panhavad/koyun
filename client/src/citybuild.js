@@ -41,7 +41,7 @@ function streets(W, T) {
 
 function dressing(W, T, R, D, gap) {
   const free = (x, z, r) => !T.push(x, z, r), put = (k, x, z, ry, y = 0.165, s = 1, t) => W.put(k, M4(x, y, z, 0, ry, 0, s), t), river = (x, z) => T.bankX(z) - x;
-  const wires = [];
+  const wires = []; for (const p of T.park()) put(p.k, p.x, p.z, p.th, 0.03);
   for (const w of T.ways) {
     let tree = 6 + R() * 8, lamp = 14, pole = 10, prop = 5; const big = w.w > 5; let last = null;
     for (let k = 1; k < w.i.length; k++) {
@@ -54,11 +54,9 @@ function dressing(W, T, R, D, gap) {
         if (!quay && pole < 0) { pole = 31; const p = open(w.w + 0.7, 0.3); if (p) { put('pole', ...p, th + Math.PI / 2); T.post(...p, 0.2); if (last && Math.hypot(last[0] - p[0], last[1] - p[1]) < 46) wires.push([last, [...p, th]]); last = [...p, th]; } else last = null; }
         if (prop < 0 && D > 0.3) {
           prop = (7 + R() * 15) / D; const p = open(sd * (w.w + 1.2), 0.7), face = th - sd * Math.PI / 2, r = R(); if (!p || W.near(p[0], p[1], 40) > 30) continue;
-          if (r < 0.42) { for (let j = 0, m = 1 + Math.floor(R() * 4); j < m; j++) { const v = open(sd * (w.w + 1.2), 0.5), [x, z] = at(d + j * 0.75, sd * (w.w + 1.15)); if (v && gap(x, z) > 0.6 && free(x, z, 0.5)) { put(R() < 0.5 ? 'motoR' : 'motoB', x, z, face + Math.PI + 0.3 + R() * 0.2); T.post(x, z, 0.45); } } }
-          else if (r < 0.56) { put('umbrella', ...p, R() * 3); put('stall', ...p, face); T.post(...p, 0.8); const c = at(d + 1.7, sd * (w.w + 1.3)); if (free(...c, 0.4) && gap(...c) > 0.6) put('chair', ...c, R() * 6); }
-          else if (r < 0.66) { const [x, z] = at(d, sd * (w.w - 1.05)); if (big) { put('remork', x, z, th + (sd > 0 ? 0 : Math.PI), 0.03); T.post(x, z, 0.8); T.post(x + ux * 1.6, z + uz * 1.6, 0.5); } }
-          else if (r < 0.76 && big) { const [x, z] = at(d, sd * (w.w - 1.2)); put('car', x, z, th + (sd > 0 ? 0 : Math.PI), 0.03); T.post(x - ux * 1.1, z - uz * 1.1, 1); T.post(x + ux * 1.1, z + uz * 1.1, 1); }
-          else { put('crate', ...p, R() * 3); const c = at(d + 0.9, sd * (w.w + 1.4)); if (gap(...c) > 0.6) put('jerry', ...c, R() * 3); }
+          if (r < 0.42) { for (let j = 0, m = 1 + Math.floor(R() * 4); j < m; j++) { const v = open(sd * (w.w + 1.2), 0.5), [x, z] = at(d + j * 1.05, sd * (w.w + 1.15)), ry = face + Math.PI + 0.3 + R() * 0.2; if (v && gap(x, z) > 0.6 && T.fits(x, z, ry, 'moto', 0.02)) { put(R() < 0.5 ? 'motoR' : 'motoB', x, z, ry); T.block(x, z, ry, 'moto'); } } }
+          else if (r < 0.56) { put('umbrella', ...p, R() * 3); put('stall', ...p, face); T.block(...p, face, 'stall'); const c = at(d + 1.7, sd * (w.w + 1.3)); if (free(...c, 0.4) && gap(...c) > 0.6) { put('chair', ...c, R() * 6); T.post(...c, 0.32); } }
+          else if (r > 0.7) { const ry = R() * 3; put('crate', ...p, ry); T.block(...p, ry, 'crate'); const c = at(d + 0.9, sd * (w.w + 1.4)); if (gap(...c) > 0.6 && free(...c, 0.2)) { put('jerry', ...c, R() * 3); T.post(...c, 0.17); } }
         }
       }
     }

@@ -100,7 +100,7 @@ async function api(req, res, url) {
     case 'GET /api/config': {
       const u = userOf(req), rec = u && store.data.users[u.sub];
       return json(res, 200, {
-        google: store.googleReady, guests: c.allowGuests, maxPlayers: c.maxPlayers,
+        google: store.googleReady, guests: c.allowGuests, requireInstall: c.requireInstall, maxPlayers: c.maxPlayers,
         laps: c.laps, bots: c.bots, botSkill: c.botSkill, cargo: c.cargoDifficulty, sky: c.sky, announcement: c.announcement,
         tracks, admin: isAdmin(req), user: u ? { name: u.name, picture: u.picture, races: rec?.races || 0, wins: rec?.wins || 0 } : null,
       });

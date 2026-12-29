@@ -9,7 +9,7 @@ const b = await chromium.launch({ channel: 'msedge', headless: true, args: ['--u
 const open = async (n, path, phone, user) => {
   const c = await b.newContext(phone ? { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport: { width: 1100, height: 620 } }); if (user) await c.addCookies([{ name: 'koyun_s', value: sign(user), url: U }]);
   const p = await c.newPage(); p.on('pageerror', e => console.log(n, 'ERR', e.stack.slice(0, 400))); await p.addInitScript(x => localStorage.getItem('koyun') || localStorage.setItem('koyun', JSON.stringify({ name: x, quality: 'low', mode: 'free' })), n);
-  await p.goto(U + path, { waitUntil: 'commit' }); await p.waitForFunction(() => window.app?.phase && document.querySelector('#boot').classList.contains('off'), null, { timeout: 120000 }); return p;
+  await p.goto(U + path + '?nogate', { waitUntil: 'commit' }); await p.waitForFunction(() => window.app?.phase && document.querySelector('#boot').classList.contains('off'), null, { timeout: 120000 }); return p;
 };
 const A = await open('Dara', '', false); await A.click('text=Invite friends'); await A.waitForFunction(() => app.net.room); const B = await open('Bopha', 'r/' + (await A.evaluate(() => app.net.room.code)), true, { sub: 'crew-test', name: 'Bopha', exp: Date.now() + 1e7 });
 await B.waitForFunction(() => app.net.room?.players.length === 2); await B.locator('#lobby').getByText('Ride', { exact: true }).first().tap(); await A.waitForFunction(() => app.net.room.players.some(p => p.role === 'rider')); await B.waitForTimeout(400); await B.screenshot({ path: 'raw/c_lobby.jpg', type: 'jpeg', quality: 85 });

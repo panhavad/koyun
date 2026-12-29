@@ -4,6 +4,7 @@ import { QUALITY } from './engine.js';
 import { UPGRADES, MAX_LEVEL, upgradePrice, DESIGN, owns, riel, CARGO_TYPES } from '../../shared/economy.js';
 import { drawMap } from './citybuild.js';
 import * as pwa from './pwa.js';
+import { effects } from './garage.js';
 
 export const $ = s => document.querySelector(s);
 const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter(c => c != null && c !== false));
@@ -28,10 +29,25 @@ export class UI {
   /** The browser's own install window where there is one, otherwise the steps for this phone. */
   async install() {
     if (pwa.canPrompt()) { if (await pwa.promptInstall()) this.note('Installed. Open KOYUN from your home screen.'); return; }
-    const step = (...t) => h('li', {}, h('span', {}, ...t)), b = t => h('b', {}, t), share = h('i', { class: 'share' }); share.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg>';
     this.dialog(h('h2', {}, pwa.boxed ? 'Open in your browser first' : 'Add KOYUN to your home screen'), h('p', { class: 'muted' }, pwa.boxed ? 'This chat app\'s built-in browser cannot go full screen or install games.' : pwa.ios ? 'iPhones only show web games full screen when they are opened from the home screen.' : 'It then opens full screen, without the browser bars.'),
-      h('ol', { class: 'steps' }, ...(pwa.boxed ? [step('Tap the ', b('⋯'), ' menu in the corner.'), step('Choose ', b(pwa.ios ? 'Open in Safari' : 'Open in browser'), '.'), step('Install KOYUN from there.')] : pwa.ios ? [step('Tap ', b('Share'), ' ', share, '. If you do not see it, tap ', b('⋯'), ' first.'), step('Choose ', b('Add to Home Screen'), ', then ', b('Add'), '.'), step('Open KOYUN from its new icon.')] : [step('Open the browser menu ', b('⋮'), '.'), step('Choose ', b('Install app'), ' or ', b('Add to Home screen'), '.'), step('Open KOYUN from its new icon.')])),
+      this.steps(),
       pwa.ios && !pwa.boxed && !this.app.cfg.user ? h('p', { class: 'muted' }, this.app.cfg.google ? 'The home screen app starts with a fresh garage. Sign in with Google to keep your money in both.' : 'The home screen app starts with a fresh garage.') : null, h('div', { class: 'row' }, h('button', { class: 'btn go', onclick: () => this.close() }, 'Got it')));
+  }
+  steps() {
+    const step = (...t) => h('li', {}, h('span', {}, ...t)), b = t => h('b', {}, t), share = h('i', { class: 'share' }); share.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg>';
+    return h('ol', { class: 'steps' }, ...(pwa.boxed ? [step('Tap the ', b('⋯'), ' menu in the corner.'), step('Choose ', b(pwa.ios ? 'Open in Safari' : 'Open in browser'), '.'), step('Install KOYUN from there.')] : pwa.ios ? [step('Tap ', b('Share'), ' ', share, '. If you do not see it, tap ', b('⋯'), ' first.'), step('Choose ', b('Add to Home Screen'), ', then ', b('Add'), '.'), step('Open KOYUN from its new icon.')] : [step('Open the browser menu ', b('⋮'), '.'), step('Choose ', b('Install app'), ' or ', b('Add to Home screen'), '.'), step('Open KOYUN from its new icon.')]));
+  }
+
+  /** Shown on phones instead of the game until it is opened from the home screen. */
+  gate(code, done) {
+    const a = this.app, G = $('#gate'), g = a.garage.g, saved = g.stats.jobs > 0 || g.sights.length > 0, draw = d => {
+      fill(G, h('img', { src: '/icon-192.png', alt: '', width: 84, height: 84 }), h('div', { class: 'gate-text' }, h('h1', {}, d ? 'KOYUN is installed' : 'Install KOYUN to play'), h('p', {}, d ? 'Close this page and open KOYUN from your home screen.' : pwa.boxed ? 'This chat app\'s built-in browser cannot install games. Open the page in your browser first.' : 'On phones the game runs full screen from your home screen. It is free and takes a few seconds.'),
+        d ? null : pwa.canPrompt() ? h('button', { class: 'btn go big', onclick: async () => { if (await pwa.promptInstall()) draw(true); else draw(); } }, 'Install') : this.steps(),
+        code ? h('p', { class: 'news' }, pwa.ios ? `Your invite code is ${code}. In the app, choose Join a room and enter it.` : `Invite ${code} is saved. The app joins your friend's room when you open it.`) : null,
+        !d && pwa.ios && saved && !a.cfg.user ? h('p', { class: 'muted' }, a.cfg.google ? 'Sign in with Google first to bring your money and upgrades into the app.' : 'Money and upgrades you earned in this browser stay here.') : null, !d && pwa.ios && saved && !a.cfg.user && a.cfg.google ? this.googleButton() : null,
+        d || pwa.boxed ? null : h('p', { class: 'muted' }, 'Already installed? Open KOYUN from your home screen.')));
+    };
+    draw(done); G.hidden = false; this.booted(); pwa.events.addEventListener('change', e => draw(e.detail === 'installed')); if (new URLSearchParams(location.search).has('signin')) { const n = a.signedIn(new URLSearchParams(location.search).get('signin')); if (n) this.note(n); }
   }
   async full() { if (await pwa.toggleFull()) { this.close(); return; } this.install(); }
   fullButton() { return pwa.installed ? null : h('button', { class: 'btn', onclick: () => this.full() }, pwa.isFull() ? 'Leave full screen' : 'Full screen'); }
@@ -79,14 +95,27 @@ export class UI {
 
   // ------------------------------------------------------------- garage
   shop(tab = this.tab || 'up') {
-    this.menuOpen = false; this.tab = tab; const a = this.app, G = a.garage, g = G.g, top = this.el.menu.scrollTop, go = async x => { const r = await G.do(x); if (r.error) this.note(r.error); else if (x.do !== 'upgrade') a.restage(); else a.audio.pickup(); this.shop(); };
+    if (tab !== this.tab) this.drop(); this.menuOpen = false; this.tab = tab; const a = this.app, G = a.garage, g = G.g, top = this.el.menu.scrollTop, T = this.trial, go = async x => { const r = await G.do(x); if (r.error) this.note(r.error); else a.audio.pickup(); this.trial = null; if (x.do !== 'upgrade') a.wear(); this.shop(); };
+    const look = i => ({ ...g.look, [tab]: i }), pick = i => { if (tab === 'h') a.audio.horn(i); if (owns(g, tab, i)) return go({ do: 'design', k: tab, i }); this.trial = { k: tab, i }; a.wear(look(i)); this.shop(); };
     const price = (k, i) => (owns(g, k, i) ? h('span', { class: 'own' }, 'Owned') : h('span', {}, riel(DESIGN[k].items[i][1])));
-    const body = tab === 'up' ? Object.entries(UPGRADES).map(([k, u]) => { const lv = g.up[k], p = upgradePrice(k, lv); return h('div', { class: 'up' }, h('b', {}, u.name), h('small', {}, u.what), h('div', { class: 'pips', 'aria-label': `Level ${lv} of ${MAX_LEVEL}` }, Array.from({ length: MAX_LEVEL }, (_, i) => h('i', { class: i < lv ? 'on' : null }))), h('button', { class: 'btn' + (p && g.money >= p ? ' go' : ''), disabled: p == null || g.money < p, onclick: () => go({ do: 'upgrade', k }) }, p == null ? 'Full' : riel(p))); })
+    const body = tab === 'up' ? Object.entries(UPGRADES).map(([k, u]) => { const lv = g.up[k], p = upgradePrice(k, lv); return h('div', { class: 'up' }, h('b', {}, u.name), h('small', {}, u.what), h('div', { class: 'pips', 'aria-label': `Level ${lv} of ${MAX_LEVEL}` }, Array.from({ length: MAX_LEVEL }, (_, i) => h('i', { class: i < lv ? 'on' : null }))), h('button', { class: 'btn' + (p && g.money >= p ? ' go' : ''), 'aria-pressed': String(T?.up === k), disabled: p == null, onclick: () => { this.trial = { up: k }; this.shop(); } }, p == null ? 'Full' : riel(p))); })
       : tab === 'a' ? h('div', { class: 'shop' }, [0, 1, 2, 3, 4, 5].map(i => h('button', { 'aria-pressed': String(g.look.a === i), onclick: () => go({ do: 'driver', i }) }, this.face(i), h('b', {}, 'Driver ' + (i + 1)))))
-        : h('div', { class: 'shop' }, DESIGN[tab].items.map(([name], i) => h('button', { 'aria-pressed': String(g.look[tab] === i), onclick: () => { if (tab === 'h') a.audio.horn(i); go({ do: 'design', k: tab, i }); } }, tab === 'c' ? dot(i) : null, h('div', {}, h('b', {}, name), price(tab, i)))));
-    fill(this.el.menu, h('div', { class: 'row' }, h('h2', { style: { 'font-size': '30px' } }, 'Garage'), h('button', { class: 'btn thin', onclick: () => this.menu() }, 'Back')), h('div', { class: 'wallet' }, h('b', {}, riel(g.money)), h('span', { class: 'muted' }, `${g.stats.jobs} deliver${g.stats.jobs === 1 ? 'y' : 'ies'}`)), h('div', { class: 'tabs', role: 'group', 'aria-label': 'Garage section' }, [['up', 'Upgrades'], ...Object.entries(DESIGN).map(([k, d]) => [k, d.name]), ['a', 'Driver']].map(([k, n]) => h('button', { 'aria-pressed': String(tab === k), onclick: () => { this.shop(k); this.el.menu.scrollTop = 0; } }, n))), body,
-      tab === 'up' ? h('p', { class: 'muted', style: { 'margin-top': '12px' } }, 'Earn money with deliveries, landmarks and races.') : null); this.el.menu.scrollTop = top; this.corner();
+        : h('div', { class: 'shop' }, DESIGN[tab].items.map(([name], i) => h('button', { class: T?.k === tab && T.i === i ? 'try' : null, 'aria-pressed': String(g.look[tab] === i), onclick: () => pick(i) }, tab === 'c' ? dot(i) : null, h('div', {}, h('b', {}, name), price(tab, i)))));
+    fill(this.el.menu, h('div', { class: 'row' }, h('h2', { class: 'big-h' }, 'Garage'), h('b', { class: 'cash' }, riel(g.money)), h('button', { class: 'btn thin', onclick: () => { this.drop(); this.menu(); } }, 'Back')), h('div', { class: 'wallet in-shop' }, h('b', {}, riel(g.money)), h('span', { class: 'muted' }, `${g.stats.jobs} deliver${g.stats.jobs === 1 ? 'y' : 'ies'}`)), h('div', { class: 'tabs', role: 'group', 'aria-label': 'Garage section' }, [['up', 'Upgrades'], ...Object.entries(DESIGN).map(([k, d]) => [k, d.name]), ['a', 'Driver']].map(([k, n]) => h('button', { 'aria-pressed': String(tab === k), onclick: () => { this.shop(k); this.el.menu.scrollTop = 0; } }, n))), body,
+      tab === 'up' ? h('p', { class: 'muted', style: { 'margin-top': '12px' } }, 'Earn money with deliveries, landmarks and races.') : null, T ? this.confirm(T, go) : null); this.el.menu.scrollTop = top; if (T) this.el.menu.querySelector('.try, .up .btn[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' }); this.corner();
   }
+
+  /** Nothing is bought until this is confirmed. Shows what you have now next to what you would get. */
+  confirm(T, go) {
+    const a = this.app, g = a.garage.g, up = T.up, lv = up && g.up[up], price = up ? upgradePrice(up, lv) : DESIGN[T.k].items[T.i][1], left = g.money - price, name = up ? `${UPGRADES[up].name} level ${lv + 1}` : DESIGN[T.k].items[T.i][0], cancel = () => { this.drop(); this.shop(); };
+    const now = up && effects(up, lv), next = up && effects(up, lv + 1);
+    return h('div', { class: 'buy', role: 'region', 'aria-label': 'Preview' }, h('div', { class: 'buy-top' }, h('b', {}, name), h('em', {}, riel(price))),
+      up ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'Now'), h('th', {}, 'After'))), h('tbody', {}, now.map(([l, v], i) => h('tr', {}, h('td', {}, l), h('td', {}, v), h('td', {}, next[i][1])))))
+        : T.k === 'h' ? h('div', { class: 'seg' }, h('button', { onclick: () => a.audio.horn(g.look.h) }, 'Hear yours'), h('button', { onclick: () => a.audio.horn(T.i) }, 'Hear new')) : this.seg([['old', 'Yours now'], ['new', 'With ' + name]], T.old ? 'old' : 'new', v => { T.old = v === 'old'; a.wear(T.old ? g.look : { ...g.look, [T.k]: T.i }); this.shop(); }, 'Compare'),
+      h('div', { class: 'buy-end' }, h('p', { class: 'muted' }, left >= 0 ? `You will have ${riel(left)} left.` : `You need ${riel(-left)} more.`), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: cancel }, 'Cancel'), h('button', { class: 'btn go', disabled: left < 0, onclick: () => go(up ? { do: 'upgrade', k: up } : { do: 'design', k: T.k, i: T.i }) }, 'Buy'))));
+  }
+  /** Leaves a preview and puts your own look back. */
+  drop() { const T = this.trial; this.trial = null; if (T?.k) this.app.wear(); }
 
   // ------------------------------------------------------------- free ride
   freeStart() { if (this.app.game.role === 'driver') this.jobs(); }

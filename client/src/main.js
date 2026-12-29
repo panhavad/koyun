@@ -12,6 +12,7 @@ import { Net } from './net.js';
 import { Game } from './game.js';
 import { UI, $ } from './ui.js';
 import { Garage } from './garage.js';
+import * as pwa from './pwa.js';
 
 const BOTS = ['Sokha', 'Dara', 'Bopha', 'Vuthy', 'Srey Mom', 'Rithy'];
 const store = { get: () => { try { return JSON.parse(localStorage.getItem('koyun') || '{}'); } catch { return {}; } }, set: v => { try { localStorage.setItem('koyun', JSON.stringify(v)); } catch { /* private mode */ } } };
@@ -22,10 +23,15 @@ class App {
     this.set = { mode: 'race', role: 'driver', track: 'riverside', laps: '1', quality: 'auto', sky: '', sound: true, music: true, tilt: false, blur: true, name: '', ...store.get() }; this.garage = new Garage(this.set.look); delete this.set.look; const known = Object.keys(QUALITY); if (known.indexOf(this.set.autoTier) >= 0 && known.indexOf(this.set.autoTier) < known.indexOf(this.auto)) this.auto = this.set.autoTier; if (q.get('q') in QUALITY) this.set.quality = q.get('q'); this.audio.on = this.set.sound; this.audio.music = this.set.music;
     this.ui.boot(0.06, 'Loading Phnom Penh'); const fonts = Promise.all(['46px Moul', '600 26px "Barlow Condensed"', '700 26px "Barlow Condensed"', '500 17px "Barlow Condensed"'].map((f, i) => document.fonts.load(f, i ? 'A' : 'គោ'))).catch(() => {});
     [this.cfg, this.map] = await Promise.all([fetch('/api/config').then(r => r.json()), fetch('/assets/map.json').then(r => r.json())]); await fonts; if (!this.map.tracks.some(t => t.id === this.set.track)) this.set.track = 'riverside';
-    await this.garage.sync(this.cfg.user); this.engine = new Engine($('#gl')); this.engine.motion = this.set.blur ? 1 : 0; this.quality(); const gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); this.models = new Models(); this.people = new People(); this.ui.boot(0.18, 'Fuelling tractors'); await Promise.all([this.models.init(gl), this.people.init(gl)]); this.ui.boot(0.34, 'Laying the streets'); this.world = new World(this.engine, this.map, this.models);
+    await this.garage.sync(this.cfg.user); const invite = this.invite(); if (this.mustInstall()) return this.ui.gate(invite); this.engine = new Engine($('#gl')); this.engine.motion = this.set.blur ? 1 : 0; this.quality(); const gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); this.models = new Models(); this.people = new People(); this.ui.boot(0.18, 'Fuelling tractors'); await Promise.all([this.models.init(gl), this.people.init(gl)]); this.ui.boot(0.34, 'Laying the streets'); this.world = new World(this.engine, this.map, this.models);
     this.game = new Game({ engine: this.engine, world: this.world, models: this.models, people: this.people, audio: this.audio, input: this.input, net: this.net, ui: this.ui, garage: this.garage }); await this.stage(); await Promise.all(pending); this.ui.boot(0.92, 'Warming the engine'); await new Promise(r => setTimeout(r, 30)); this.engine.warm();
-    this.bind(); this.ui.menu(); this.ui.show('menu'); this.ui.booted(); this.clock = performance.now(); this.engine.renderer.setAnimationLoop(t => { try { this.frame(t); } catch (e) { this.engine.renderer.setAnimationLoop(null); console.error(e); this.ui.note('The game hit an error. Refresh to continue.'); } }); const m = location.pathname.match(/^\/r\/(\w+)/); if (m) { history.replaceState(null, '', '/'); this.join(m[1]); } if (q.has('signin')) { history.replaceState(null, '', '/'); const n = this.signedIn(q.get('signin')); if (n) this.ui.note(n); } if (q.has('solo')) this.solo();
+    this.bind(); this.ui.menu(); this.ui.show('menu'); this.ui.booted(); this.clock = performance.now(); this.engine.renderer.setAnimationLoop(t => { try { this.frame(t); } catch (e) { this.engine.renderer.setAnimationLoop(null); console.error(e); this.ui.note('The game hit an error. Refresh to continue.'); } }); if (invite) { history.replaceState(null, '', '/' + location.search); try { localStorage.removeItem('koyun-invite'); } catch { /* storage blocked */ } this.join(invite); } if (q.has('signin')) { history.replaceState(null, '', '/'); const n = this.signedIn(q.get('signin')); if (n) this.ui.note(n); } if (q.has('solo')) this.solo();
   }
+
+  /** Phones play from the home screen, which is the only full screen every phone allows. Needs HTTPS, as installing does. */
+  mustInstall() { return this.cfg.requireInstall && pwa.phone && !pwa.installed && isSecureContext && !(import.meta.env.DEV && new URLSearchParams(location.search).has('nogate')); }
+  /** Room code from an invite link. It is kept for a few hours, so it still works after installing the app. */
+  invite() { const m = location.pathname.match(/^\/r\/(\w+)/)?.[1]; try { if (m) { if (!pwa.installed) localStorage.setItem('koyun-invite', JSON.stringify({ m, at: Date.now() })); return m; } const k = pwa.installed && JSON.parse(localStorage.getItem('koyun-invite')); return k && Date.now() - k.at < 6 * 36e5 ? k.m : null; } catch { return m || null; } }
 
   bind() {
     addEventListener('resize', () => (this.engine.dirty = true)); const wake = () => this.audio.start(); addEventListener('pointerdown', wake); addEventListener('keydown', wake, { once: true }); document.addEventListener('visibilitychange', () => { if (this.audio.ctx) document.hidden && !this.game.cfg?.online ? this.audio.ctx.suspend() : this.audio.ctx.resume(); });
@@ -48,6 +54,8 @@ class App {
       try { await this.game.stage({ mode: s.mode, track: s.track, look: this.garage.g.look, sky: this.sky() }, f => fresh && this.ui.boot(0.05 + f * 0.9)); await Promise.all(pending); if (fresh) this.engine.warm(); } finally { this.busy = false; this.clock = performance.now(); if (fresh) this.ui.booted(); }
     }));
   }
+  /** Shows a look on the menu tractor, bought or not. */
+  async wear(look = this.garage.g.look) { await this.staging; if (this.phase === 'menu') this.game.wear(look); }
   restage() { clearTimeout(this.rs); this.rs = setTimeout(() => this.phase === 'menu' && this.stage(), 60); }
 
   async solo() {

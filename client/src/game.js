@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Tractor, Bot, AutoRider, Grip, clamp, damp, lerp, wrapA, TRAIL, CARGO, LOST_MS } from './physics.js';
+import { Tractor, Bot, AutoRider, Grip, settle, overlap, clamp, damp, lerp, wrapA, TRAIL, CARGO, LOST_MS } from './physics.js';
 import { M4 } from './models.js';
 import { Traffic } from './city.js';
 import { Jobs } from './jobs.js';
@@ -27,8 +27,10 @@ export class Game {
     this.clear(); this.cfg = cfg; this.free = cfg.settings.mode === 'free'; const def = this.free ? { id: 'free' } : this.world.map.tracks.find(t => t.id === cfg.settings.track); await this.engine.setSky(cfg.settings.sky); const T = (this.track = await this.world.build(def, progress)); T.populate?.(cfg.seed); this.world.dress(T);
     if (this.crowdFor !== this.world.key) { this.crowdFor = this.world.key; if (this.free) this.people.folk(T, this.world, this.engine.q.crowd); else this.world.group.add(this.people.crowd(T, this.world, this.engine.q.crowd)); }
     if (this.free) this.cars(T); else this.traffic = null;
-    this.haul = cfg.settings.mode !== 'race'; this.laps = cfg.settings.laps; cfg.entities.forEach((e, i) => this.addEntity(e, i)); this.mine = this.ents.find(e => e.def.driver === cfg.me || e.def.riders.includes(cfg.me)) || this.ents[0]; this.role = this.mine.def.driver === cfg.me ? 'driver' : 'rider'; this.at = Infinity; this.state = 'ready'; this.jobs.stop(); this.grip = new Grip(); this.fin = {}; this.last = 9; this.camSnap = true; this.pose(0.016); this.engine.movers = this.ents.slice(0, 6).flatMap(e => [{ o: e.m.head, y: 0.8, z: 0.1 }, { o: e.m.trailer, y: 1, z: -3.1 }]); return this;
+    this.haul = cfg.settings.mode !== 'race'; this.laps = cfg.settings.laps; cfg.entities.forEach((e, i) => this.addEntity(e, i)); this.mine = this.ents.find(e => e.def.driver === cfg.me || e.def.riders.includes(cfg.me)) || this.ents[0]; this.role = this.mine.def.driver === cfg.me ? 'driver' : 'rider'; this.at = Infinity; this.state = 'ready'; this.jobs.stop(); this.grip = new Grip(); this.fin = {}; this.last = 9; this.camSnap = true; this.pose(0.016); this.track_(); return this;
   }
+  /** Tells the motion blur which parts move on their own. */
+  track_() { this.engine.movers = this.ents.slice(0, 6).flatMap(e => [{ o: e.m.head, y: 0.8, z: 0.1 }, { o: e.m.trailer, y: 1, z: -3.1 }]); }
 
   addEntity(def, i) {
     def.look = cleanLook(def.look); const t = new Tractor(this.track, this.cfg.settings.mode, this.cfg.cargo, tuning(def.up)); if (this.free) this.spawn(t, i); else { t.grid(i); this.track.locate(t.x, t.z, t.loc.i, t.loc); const ax = t.axle(); t.aloc = this.track.locate(ax.x, ax.z, t.loc.i, {}); } const m = this.models.tractor(def.look, this.haul), e = { def, t, m, i, riders: [], autos: [], acc: 0, spin: 0, spin2: 0, prev: 0 }; this.scene.add(m.root);
@@ -53,7 +55,9 @@ export class Game {
   }
 
   /** Everyone starts in a loose line on the quay, facing along the street. */
-  spawn(t, i) { const C = this.track, p = C.places.find(q => q.id === 'quay'), th = p.th; t.load.fill(false); for (let k = 0; k < 12; k++) { const d = -(i + k) * 9, l = C.locate(p.x + Math.sin(th) * d, p.z + Math.cos(th) * d, -1, {}), a = Math.cos(l.th - th) > 0 ? l.th : l.th + Math.PI, x = l.x - Math.cos(a) * l.hw * 0.45, z = l.z + Math.sin(a) * l.hw * 0.45; if (C.push(x, z, 1.2) && k < 11) continue; t.put(x, z, a); return; } }
+  spawn(t, i) { const C = this.track, p = C.places.find(q => q.id === 'quay'), th = p.th; t.load.fill(false); for (let k = 0; k < 12; k++) { const d = -(i + k) * 9, l = C.locate(p.x + Math.sin(th) * d, p.z + Math.cos(th) * d, -1, {}), a = Math.cos(l.th - th) > 0 ? l.th : l.th + Math.PI, x = l.x - Math.cos(a) * l.hw * 0.45, z = l.z + Math.sin(a) * l.hw * 0.45; if (C.push(x, z, 1.2) && k < 11) continue; t.put(x, z, a); if (this.free1(t) || k === 11) return; } }
+  /** No other tractor or parked vehicle here. */
+  free1(t) { const H = t.hull(), o = {}; return !this.ents.some(e => e.t !== t && e.t.hull().some(b => H.some(a => overlap(a, b, o)))) && !(this.free && [...this.track.near(t.x, t.z)].some(b => H.some(a => overlap(a, b, o)))); }
 
   cars(T) {
     const n = Math.round(16 * Math.max(0.5, this.engine.q.detail)); this.traffic = new Traffic(T, n, this.cfg.seed); const W = this.world, mk = (g, m, cap) => { const o = new THREE.InstancedMesh(g, m, cap); o.count = 0; o.frustumCulled = false; o.castShadow = o.receiveShadow = true; o.userData.keep = true; W.group.add(o); return o; };
@@ -70,20 +74,22 @@ export class Game {
   progress(e) { return e.def.eid in this.fin ? 1e7 - this.fin[e.def.eid].total : e.t.dist; }
   order() { return [...this.ents].sort((a, b) => this.progress(b) - this.progress(a)); }
 
-  reset() { const e = this.mine; if (!e?.own || this.role !== 'driver' || this.state !== 'race' || this.net.now() < this.at) return; if (this.free) { const l = this.track.locate(e.t.x, e.t.z, -1, {}), a = Math.cos(l.th - e.t.th) > 0 ? l.th : l.th + Math.PI; e.t.put(l.x, l.z, a); e.t.load.vx = e.t.load.vz = 0; this.camSnap = true; return; } const s = e.t.dist; e.t.place(e.t.loc.s, 0); e.t.dist = s; e.t.lastS = e.t.loc.s; e.t.load.vx = e.t.load.vz = 0; this.camSnap = true; }
+  reset() { const e = this.mine; if (!e?.own || this.role !== 'driver' || this.state !== 'race' || this.net.now() < this.at) return; if (this.free) { const l = this.track.locate(e.t.x, e.t.z, -1, {}), a = Math.cos(l.th - e.t.th) > 0 ? l.th : l.th + Math.PI; for (const d of [0, 4, -4, 8, -8, 12, -12, 18, 0]) { const q = this.track.locate(l.x + Math.sin(a) * d, l.z + Math.cos(a) * d, -1, {}); e.t.put(q.x, q.z, Math.cos(q.th - a) > 0 ? q.th : q.th + Math.PI); if (this.free1(e.t)) break; } e.t.load.vx = e.t.load.vz = 0; this.camSnap = true; return; } const s = e.t.dist; e.t.place(e.t.loc.s, 0); e.t.dist = s; e.t.lastS = e.t.loc.s; e.t.load.vx = e.t.load.vz = 0; this.camSnap = true; }
 
   update(dt) {
     this.time += dt; if (!this.track || !this.mine) return; if (this.state === 'menu') { this.menu(dt); return; }
     const now = this.net.now(), live = this.state === 'race' && now >= this.at, raw = this.input.read(), inp = this.role === 'rider' ? { ...raw, hold: this.grip.step(dt, raw.hold) } : raw, left = Math.ceil((this.at - now) / 1000); if (this.state === 'race' && left !== this.last && left <= 3 && left >= 0) { this.last = left; this.ui.count(left); this.audio.count(left === 0); }
     const n = Math.max(1, Math.ceil(dt / 0.0125)), h = dt / n; for (const p of this.track.pickups) p.taken -= dt;
-    for (const e of this.ents) if (!e.own) this.ghost(e, dt); if (this.traffic) { this.traffic.step(dt, this.mine.t.x, this.mine.t.z, this.ents.map(e => e.t)); if (this.mine.own) this.traffic.hit(this.mine.t); }
-    for (let k = 0; k < n && this.state === 'race'; k++) for (const e of this.ents) {
+    for (const e of this.ents) if (!e.own) this.ghost(e, dt); if (this.traffic) { this.traffic.step(dt, this.mine.t.x, this.mine.t.z, this.ents.map(e => e.t)); for (const e of this.ents) if (!e.own) this.traffic.hit(e.t, false); }
+    const all = this.ents.map(e => e.t), own = new Set(this.ents.filter(e => e.own).map(e => e.t));
+    for (let k = 0; k < n && this.state === 'race'; k++) { for (const e of this.ents) {
       if (!e.own) continue; const t = e.t, me = e === this.mine, done = e.def.eid in this.fin; let c; if (!live) c = { steer: me && this.role === 'driver' ? inp.x : 0, gas: 0, brake: 1, boost: false }; else if (me && this.role === 'driver' && !done) c = { steer: inp.x, gas: inp.gas, brake: inp.brake, boost: inp.boost }; else { if (this.role === 'driver' && !done && this.mine.own) { const gap = this.mine.t.dist - t.dist; e.bot.t.pace = 0; e.bot.pace = clamp(1 + gap * 0.0011, 0.9, 1.07); } c = e.bot.drive(h, this.ents.map(o => o.t)); if (done) { c.gas = t.v < 5 ? 0.4 : 0; c.boost = false; } }
       if (this.haul) t.riders = e.autos.length ? (e.autos[0].update(h, t.load), e.autos) : e.def.riders.map((pid, i) => (pid === this.cfg.me ? inp : this.remoteLean(e, i)));
-      if (!live) { t.v = 0; t.input = c; t.phi = damp(t.phi, c.steer * 0.35, 6, h); t.th = t.tt + t.phi; continue; } t.step(h, c); for (const o of this.ents) if (o !== e) t.collide(o.t, o.own ? 0.5 : 0.7);
+      if (!live) { t.v = 0; t.input = c; t.phi = damp(t.phi, c.steer * 0.35, 6, h); t.th = t.tt + t.phi; continue; } t.step(h, c);
       if (t.got) { if (me) { this.audio.pickup(); this.ui.toast(this.haul ? 'Palm juice! +boost' : 'Palm juice! +boost'); } } while (t.drops.length) { const d = t.drops.shift(); this.drop(e, d); if (this.cfg.online) this.net.send({ t: 'drop', eid: e.def.eid, ...d }); }
       if (!this.free && !done && t.dist >= this.laps * this.track.length) { const ms = Math.round(now - this.at), lost = this.haul ? CARGO - t.load.count : 0; if (this.cfg.online) { this.net.send({ t: 'finish', eid: e.def.eid, ms, lost }); this.fin[e.def.eid] = { eid: e.def.eid, ms, lost, total: ms + lost * LOST_MS }; } else this.finish({ eid: e.def.eid, ms, lost, total: ms + lost * LOST_MS }); if (me) { this.audio.win(); this.ui.count('finish'); } }
-    }
+    } if (live) settle(all, t => own.has(t)); }
+    if (this.traffic) { let pushed = false; for (const e of this.ents) if (e.own) pushed = this.traffic.hit(e.t) || pushed; if (pushed) { settle(all, t => own.has(t)); for (const e of this.ents) if (e.own) this.traffic.hit(e.t, false); } }
     if (this.cfg.online && (this.sendT = (this.sendT || 0) - dt) < 0) { this.sendT = 1 / 15; for (const e of this.ents) if (e.own) { e.t.horning = e.horn > 0; this.net.snapshot(e.def.eid, e.t, e.t.riders); } if (!this.mine.own && this.role === 'rider') this.net.lean(this.mine.def.eid, inp.x, inp.z, inp.hold); }
     if (this.mine.t.boost < 0.02) this.input.unlatch(); this.lean = inp; if (this.free && this.role === 'driver' && live) this.unwedge(dt, inp); this.jobs.update(dt); this.pose(dt); if (this.traffic) this.drawCars(); this.camera(dt); this.effects(dt, live); this.fx.update(dt); this.hud(live, now);
   }
@@ -152,8 +158,12 @@ export class Game {
     const t = this.mine.t; if (free) { t.th = t.tt + 0.22; t.load.fill(true); } else t.place(34, 1.4); t.phi = 0.22; t.th = t.tt + 0.22; this.state = 'menu'; this.orbit = 0; this.audio.ctx && this.audio.stopEngines();
   }
   menu(dt) {
-    const e = this.mine, t = e.t, cam = this.engine.camera, wide = innerWidth > innerHeight; this.orbit += dt * 0.055; t.input = { gas: 0, brake: 0, steer: 0 }; t.load.x = Math.sin(this.time * 0.6) * 0.03; this.track.locate(t.x, t.z, t.loc.i, t.loc); const S = U.uSunDir.value, lit = q => -(Math.sin(q) * S.x + Math.cos(q) * S.z), sd = lit(t.tt - 0.72) <= lit(t.tt + 0.72) ? -1 : 1, a = t.tt + sd * (0.72 + Math.sin(this.orbit) * 0.42), r = wide ? 6.6 : 9.2, h = t.hitch(), cx = h.x - Math.sin(t.tt) * 0.9, cz = h.z - Math.cos(t.tt) * 0.9; this.lean = { x: Math.sin(this.time * 0.6) * 0.1, z: 0 }; t.riders = [this.lean]; if (this.traffic) { this.traffic.step(dt, t.x, t.z, [t]); this.drawCars(); } this.pose(dt); cam.fov = wide ? 40 : 48; cam.updateProjectionMatrix(); cam.position.set(cx + Math.sin(a) * r, 1.75 + Math.sin(this.orbit * 0.7) * 0.35, cz + Math.cos(a) * r); cam.up.copy(UP); _w.set(cx, 1.12, cz); cam.lookAt(_w); if (wide && innerWidth > 700) { const w = innerWidth, hh = innerHeight; cam.setViewOffset(w, hh, -w * (sd < 0 ? 0.17 : 0.13), 0, w, hh); } else if (!wide) cam.setViewOffset(innerWidth, innerHeight, 0, innerHeight * 0.32, innerWidth, innerHeight); else cam.clearViewOffset(); cam.updateMatrixWorld(); this.world.cull(cam);
+    const e = this.mine, t = e.t, cam = this.engine.camera, wide = innerWidth > innerHeight; this.orbit += dt * 0.055; t.input = { gas: 0, brake: 0, steer: 0 }; t.load.x = Math.sin(this.time * 0.6) * 0.03; this.track.locate(t.x, t.z, t.loc.i, t.loc); const S = U.uSunDir.value, lit = q => -(Math.sin(q) * S.x + Math.cos(q) * S.z), sd = lit(t.tt - 0.72) <= lit(t.tt + 0.72) ? -1 : 1, a = t.tt + sd * (0.72 + Math.sin(this.orbit) * 0.42), cover = wide ? (innerHeight <= 520 ? Math.min(390, innerWidth * 0.54) + 8 : 452) / innerWidth : 0, r = wide ? 6.6 * Math.max(1, 0.66 / (1 - cover)) : 10.4, h = t.hitch(), cx = h.x - Math.sin(t.tt) * 0.9, cz = h.z - Math.cos(t.tt) * 0.9; this.lean = { x: Math.sin(this.time * 0.6) * 0.1, z: 0 }; t.riders = [this.lean]; if (this.traffic) { this.traffic.step(dt, t.x, t.z, [t]); this.drawCars(); } this.pose(dt); cam.fov = wide ? 40 : 48; cam.updateProjectionMatrix(); cam.position.set(cx + Math.sin(a) * r, 1.75 + Math.sin(this.orbit * 0.7) * 0.35, cz + Math.cos(a) * r); cam.up.copy(UP); _w.set(cx, 1.12, cz); cam.lookAt(_w); if (wide && innerWidth > 560) { const w = innerWidth, hh = innerHeight; cam.setViewOffset(w, hh, -w * cover * (sd < 0 ? 0.5 : 0.4), 0, w, hh); } else if (!wide) cam.setViewOffset(innerWidth, innerHeight, 0, innerHeight * 0.32, innerWidth, innerHeight); else cam.clearViewOffset(); cam.updateMatrixWorld(); this.world.cull(cam);
     e.sm = (e.sm || 0) + 4 * dt; while (e.sm > 1) { e.sm -= 1; const s = Math.sin(t.th), c = Math.cos(t.th); this.fx.add(t.x + s * 0.44 + c * 0.13, 1.64, t.z + c * 0.44 - s * 0.13, 0.2, 1.2, 0.1, 0.14, 0.7, 1, 0.16, 0.2, 0.2, 0.2); } this.fx.uH.value = this.engine.H * 1.4; this.fx.update(dt); this.audio.tick(0.8);
+  }
+  /** Changes how the tractor on show looks, without rebuilding the scene. */
+  wear(look) {
+    const e = this.mine; if (this.state !== 'menu' || !e) return; const { x, z, th, tt, phi } = e.t, mask = e.t.load.mask; e.m.root.removeFromParent(); e.m.mat.dispose(); this.ents = []; const n = (this.mine = this.addEntity({ ...e.def, look: { ...look } }, 0)); n.t.put(x, z, th); Object.assign(n.t, { th, tt, phi }); n.t.load.mask = mask; this.track_(); this.pose(0.016);
   }
   leaveMenu() { this.engine.camera.clearViewOffset(); }
 }

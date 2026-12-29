@@ -24,13 +24,19 @@ A brace lasts 1.4 seconds and then needs up to 2.6 seconds of rest, so riders ha
 
 In the room, tap **Ride** on a friend's tractor. Everyone aboard sees the same delivery, route, clock and cargo, and anyone can pick the next job. Each rider makes a job worth 40% more and the money is split equally, so two people get 70% of the solo price each. The load is only loosely tied when riders are aboard, so steadying it is real work. If the driver leaves, a rider takes over with the delivery intact.
 
-## Full screen and installing on a phone
+## Phones play from the home screen
 
-**Full screen** is in the pause menu and in Settings. iPhones do not allow it for web pages, so there the button shows how to add KOYUN to the home screen, where it always opens full screen. The menu also suggests installing on any phone. Installing needs HTTPS, which your tunnel provides.
+Phones have to install KOYUN before playing, because an installed game is the only full screen that every phone allows, iPhones included. Opening the site on a phone shows an Install button where the browser offers one, and the steps otherwise. An invite link still works: Android joins the room when the app is first opened, and iPhones are shown the room code to type in. An app added to an iPhone home screen has its own storage, so guests start a fresh garage there unless they sign in with Google first.
+
+Installing needs HTTPS, which your tunnel provides. Computers and tablets are never asked. To let phones play in the browser, turn off **Phones must install the app to play** in `/admin`.
 
 ## Money and garage
 
-Deliveries pay by distance, cargo type, how much of the load survives and whether you arrive on time. Races and first visits to landmarks pay too. Spend it in the garage on engine, tyres, brakes, fuel tank, straps and trailer, or on paint, wheels, roofs, extras and horns. Guests keep their garage in the browser. Google players keep it on the server, and the first sign-in brings guest progress along. An app added to an iPhone home screen has its own storage, so guests start a fresh garage there. Room hosts can switch upgrades off for an even race.
+Deliveries pay by distance, cargo type, how much of the load survives and whether you arrive on time. Races and first visits to landmarks pay too. Spend it in the garage on engine, tyres, brakes, fuel tank, straps and trailer, or on paint, wheels, roofs, extras and horns. Tapping an item only tries it on: the tractor changes in front of you, upgrades show the numbers now and after, and nothing is paid until you press **Buy**.
+
+![Trying a roof before buying](docs/preview.jpg)
+
+ Guests keep their garage in the browser. Google players keep it on the server, and the first sign-in brings guest progress along. Room hosts can switch upgrades off for an even race.
 
 ## Deploy
 
@@ -68,6 +74,7 @@ npm test
 |---|---|
 | `shared/economy.js` | Prices, pay and purchase rules, used by both browser and server |
 | `client/src/city.js`, `citybuild.js`, `jobs.js` | Open city: collisions, GPS, traffic, scenery, deliveries |
+| `client/src/physics.js` (`overlap`, `settle`) | Box collisions. No two vehicles may share the same space |
 | `client/src/scatter.js` | Instanced props with distance-based detail |
 | `client/src/physics.js` | Tractor, trailer, load, AI. No rendering, so node can test it |
 | `client/src/engine.js` | Renderer, sky, cascaded sun shadows, AO, reflections, bloom, light shafts, ACES, temporal upsampling, motion blur, adaptive resolution |
@@ -76,7 +83,7 @@ npm test
 | `server/` | Static files, sign-in, admin, rooms and message relay. It runs no physics |
 | `tools/` | Offline asset pipeline (`map.mjs`, then `city.mjs`, `assets.mjs`, `models.mjs`) and browser checks |
 
-`node tools/phone.mjs` photographs the main screens at four phone sizes and reports controls that overlap. `node tools/crew.mjs <url> <data dir>` plays one shared delivery with a driver and a rider.
+`node tools/phone.mjs` photographs the main screens at four phone sizes and reports controls that overlap. `node tools/crew.mjs <url> <data dir>` plays one shared delivery with a driver and a rider. `node tools/garage.mjs` checks the install screen and buying, and `node tools/crash.mjs` rams tractors, traffic and parked cars and measures any overlap. On the dev server, add `?nogate` to skip the phone install screen.
 
 If a change affects rendering, run `node tools/smooth.mjs medium 30` before and after it. It races for 30 seconds and reports frame pacing, late frames and mid-race shader compiles. Results vary with machine load, so alternate old and new runs.
 

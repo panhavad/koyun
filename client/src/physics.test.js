@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { Track, Tractor, Bot, AutoRider, CARGO } from './physics.js';
+import { Track, Tractor, Bot, AutoRider, Grip, BRACE, REST, CARGO } from './physics.js';
 
 const map = JSON.parse(fs.readFileSync(new URL('../public/assets/map.json', import.meta.url)));
 const DT = 1 / 60;
@@ -58,4 +58,12 @@ test('the corridor holds a tractor driven straight at a wall', () => {
   const T = new Track(map.tracks[0]), t = new Tractor(T); t.grid(0);
   for (let i = 0; i < 1200; i++) t.step(DT, { steer: 1, gas: 1, brake: 0, boost: true });
   assert.ok(t.loc.lat <= t.loc.limL && t.loc.lat >= -t.loc.limR);
+});
+
+test('a brace runs out, needs a rest, and only starts on a fresh press', () => {
+  const g = new Grip(), run = (sec, want) => { let on = 0; for (let i = 0; i < Math.round(sec / DT); i++) on += g.step(DT, want) ? DT : 0; return on; };
+  assert.ok(Math.abs(run(10, true) - BRACE) < 0.05, 'holding the button gives one brace, not an endless one');
+  run(0.1, false); assert.ok(run(0.5, true) > 0.4, 'a new press after the rest works');
+  run(DT, false); assert.equal(run(0.5, true), 0, 'pressing during the rest does nothing');
+  run(REST, false); assert.ok(run(DT, true) > 0);
 });

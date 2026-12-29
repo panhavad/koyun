@@ -26,6 +26,16 @@ if (!store.data.admin) {
 const boardKey = (mode, track, laps) => `${mode === 'haul' ? 'haul' : 'race'}:${track}:${laps}`;
 const rooms = new Rooms({
   config: () => store.config, tracks,
+  /** Google players are paid straight into their saved garage. Guests keep their own books. */
+  onPay(p, a) {
+    if (!p.sub) return null;
+    if (!store.data.users[p.sub]) store.touchUser(p.sub, { name: p.name });
+    const g = store.garage(p.sub);
+    act(g, a);
+    store.data.users[p.sub].paidAt = Date.now();
+    store.save();
+    return g;
+  },
   onResult(room, table) {
     const s = room.settings;
     table.forEach((f, i) => {
@@ -154,7 +164,7 @@ async function api(req, res, url) {
         // earnings cannot arrive faster than the driving could have happened
         const earn = ['job', 'race'].includes(b.act.do), rec = store.data.users[u.sub], now = Date.now();
         if (earn && now - (rec.paidAt || 0) < Math.min(60000, b.act.do === 'job' ? jobTime(+b.act.metres || 0, b.act.type) * 280 : 45000)) return json(res, 429, { error: 'That was too quick to be paid.' });
-        r = act(g, b.act);
+        r = act(g, { ...b.act, crew: undefined, level: undefined }); // crew pay only comes from a room
         if (r.ok) { if (earn) rec.paidAt = now; store.save(); }
       }
       for (const p of sessions.values()) if (p.sub === u.sub) { p.look = look(g.look); p.up = cleanLevels(g.up); if (p.room?.state === 'lobby') rooms.sync(p.room); }
@@ -226,7 +236,7 @@ function serve(req, res, url) {
     cache.set(file, e);
   }
   const h = { ...HEADERS, 'Content-Type': e.type, ETag: e.tag, Vary: 'Accept-Encoding' };
-  h['Cache-Control'] = f.startsWith('/build/') ? 'public, max-age=31536000, immutable' : f.endsWith('.html') ? 'no-cache' : 'public, max-age=86400, stale-while-revalidate=604800';
+  h['Cache-Control'] = f.startsWith('/build/') ? 'public, max-age=31536000, immutable' : f.endsWith('.html') || f === '/sw.js' ? 'no-cache' : 'public, max-age=86400, stale-while-revalidate=604800';
   if (req.headers['if-none-match'] === e.tag) { res.writeHead(304, h); return res.end(); }
   const ae = req.headers['accept-encoding'] || '';
   let out = e.raw;

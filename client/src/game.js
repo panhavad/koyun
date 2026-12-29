@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Tractor, Bot, AutoRider, clamp, damp, lerp, wrapA, TRAIL, CARGO, LOST_MS } from './physics.js';
+import { Tractor, Bot, AutoRider, Grip, clamp, damp, lerp, wrapA, TRAIL, CARGO, LOST_MS } from './physics.js';
 import { M4 } from './models.js';
 import { Traffic } from './city.js';
 import { Jobs } from './jobs.js';
@@ -27,7 +27,7 @@ export class Game {
     this.clear(); this.cfg = cfg; this.free = cfg.settings.mode === 'free'; const def = this.free ? { id: 'free' } : this.world.map.tracks.find(t => t.id === cfg.settings.track); await this.engine.setSky(cfg.settings.sky); const T = (this.track = await this.world.build(def, progress)); T.populate?.(cfg.seed); this.world.dress(T);
     if (this.crowdFor !== this.world.key) { this.crowdFor = this.world.key; if (this.free) this.people.folk(T, this.world, this.engine.q.crowd); else this.world.group.add(this.people.crowd(T, this.world, this.engine.q.crowd)); }
     if (this.free) this.cars(T); else this.traffic = null;
-    this.haul = cfg.settings.mode !== 'race'; this.laps = cfg.settings.laps; cfg.entities.forEach((e, i) => this.addEntity(e, i)); this.mine = this.ents.find(e => e.def.driver === cfg.me || e.def.riders.includes(cfg.me)) || this.ents[0]; this.role = this.mine.def.driver === cfg.me ? 'driver' : 'rider'; this.at = Infinity; this.state = 'ready'; this.jobs.stop(); this.fin = {}; this.last = 9; this.camSnap = true; this.pose(0.016); this.engine.movers = this.ents.slice(0, 6).flatMap(e => [{ o: e.m.head, y: 0.8, z: 0.1 }, { o: e.m.trailer, y: 1, z: -3.1 }]); return this;
+    this.haul = cfg.settings.mode !== 'race'; this.laps = cfg.settings.laps; cfg.entities.forEach((e, i) => this.addEntity(e, i)); this.mine = this.ents.find(e => e.def.driver === cfg.me || e.def.riders.includes(cfg.me)) || this.ents[0]; this.role = this.mine.def.driver === cfg.me ? 'driver' : 'rider'; this.at = Infinity; this.state = 'ready'; this.jobs.stop(); this.grip = new Grip(); this.fin = {}; this.last = 9; this.camSnap = true; this.pose(0.016); this.engine.movers = this.ents.slice(0, 6).flatMap(e => [{ o: e.m.head, y: 0.8, z: 0.1 }, { o: e.m.trailer, y: 1, z: -3.1 }]); return this;
   }
 
   addEntity(def, i) {
@@ -63,7 +63,7 @@ export class Game {
 
   begin(at) { this.at = at; this.state = 'race'; this.net.buf.clear(); if (this.free) { this.last = -1; this.jobs.start(this.cfg.seed + this.mine.i); this.ui.freeStart?.(); } }
 
-  owners(list) { for (const d of list) { const e = this.ents[d.eid]; if (!e) continue; const crew = e.def.riders.join() !== d.riders.join(); e.def = { ...e.def, ...d }; const own = d.owner === this.cfg.me; if (own && !e.own) { e.t.lastS = e.t.loc.s; e.t.stuck = 0; } e.own = own; if (crew) { this.staff(e); this.collect(e); } } const m = this.mine; if (m) this.role = m.def.driver === this.cfg.me ? 'driver' : 'rider'; this.ui.role?.(this.role); }
+  owners(list) { const was = this.role; for (const d of list) { const e = this.ents[d.eid]; if (!e) continue; const crew = e.def.riders.join() !== d.riders.join(); e.def = { ...e.def, ...d }; const own = d.owner === this.cfg.me; if (own && !e.own) { e.t.lastS = e.t.loc.s; e.t.stuck = 0; } e.own = own; if (crew) { this.staff(e); this.collect(e); } } const m = this.mine; if (m) this.role = m.def.driver === this.cfg.me ? 'driver' : 'rider'; this.ui.role?.(this.role); if (was === 'rider' && this.role === 'driver') this.ui.toast('You are driving now', 2600); this.jobs.recrew(was !== this.role); }
 
   clear() { this.engine.movers = []; for (const e of this.ents) { e.m.root.removeFromParent(); e.m.mat.dispose(); } this.ents = []; for (const d of this.debris) d.o.removeFromParent(); this.debris = []; for (const p of this.models.pools || []) p.count = 0; this.fx.clear(); this.audio.ctx && this.audio.stopEngines(); this.state = 'idle'; this.mine = null; }
 
@@ -74,7 +74,7 @@ export class Game {
 
   update(dt) {
     this.time += dt; if (!this.track || !this.mine) return; if (this.state === 'menu') { this.menu(dt); return; }
-    const now = this.net.now(), live = this.state === 'race' && now >= this.at, inp = this.input.read(), left = Math.ceil((this.at - now) / 1000); if (this.state === 'race' && left !== this.last && left <= 3 && left >= 0) { this.last = left; this.ui.count(left); this.audio.count(left === 0); }
+    const now = this.net.now(), live = this.state === 'race' && now >= this.at, raw = this.input.read(), inp = this.role === 'rider' ? { ...raw, hold: this.grip.step(dt, raw.hold) } : raw, left = Math.ceil((this.at - now) / 1000); if (this.state === 'race' && left !== this.last && left <= 3 && left >= 0) { this.last = left; this.ui.count(left); this.audio.count(left === 0); }
     const n = Math.max(1, Math.ceil(dt / 0.0125)), h = dt / n; for (const p of this.track.pickups) p.taken -= dt;
     for (const e of this.ents) if (!e.own) this.ghost(e, dt); if (this.traffic) { this.traffic.step(dt, this.mine.t.x, this.mine.t.z, this.ents.map(e => e.t)); if (this.mine.own) this.traffic.hit(this.mine.t); }
     for (let k = 0; k < n && this.state === 'race'; k++) for (const e of this.ents) {
@@ -85,7 +85,7 @@ export class Game {
       if (!this.free && !done && t.dist >= this.laps * this.track.length) { const ms = Math.round(now - this.at), lost = this.haul ? CARGO - t.load.count : 0; if (this.cfg.online) { this.net.send({ t: 'finish', eid: e.def.eid, ms, lost }); this.fin[e.def.eid] = { eid: e.def.eid, ms, lost, total: ms + lost * LOST_MS }; } else this.finish({ eid: e.def.eid, ms, lost, total: ms + lost * LOST_MS }); if (me) { this.audio.win(); this.ui.count('finish'); } }
     }
     if (this.cfg.online && (this.sendT = (this.sendT || 0) - dt) < 0) { this.sendT = 1 / 15; for (const e of this.ents) if (e.own) { e.t.horning = e.horn > 0; this.net.snapshot(e.def.eid, e.t, e.t.riders); } if (!this.mine.own && this.role === 'rider') this.net.lean(this.mine.def.eid, inp.x, inp.z, inp.hold); }
-    this.lean = inp; if (this.free && this.role === 'driver' && live) this.unwedge(dt, inp); this.jobs.update(dt); this.pose(dt); if (this.traffic) this.drawCars(); this.camera(dt); this.effects(dt, live); this.fx.update(dt); this.hud(live, now);
+    if (this.mine.t.boost < 0.02) this.input.unlatch(); this.lean = inp; if (this.free && this.role === 'driver' && live) this.unwedge(dt, inp); this.jobs.update(dt); this.pose(dt); if (this.traffic) this.drawCars(); this.camera(dt); this.effects(dt, live); this.fx.update(dt); this.hud(live, now);
   }
 
   remoteLean(e, i) { const r = this.net.inputs.get(e.def.eid + ':' + i); return r && performance.now() - r.at < 1500 ? r : { x: 0, z: 0, hold: false }; }
@@ -141,7 +141,7 @@ export class Game {
   }
 
   hud(live, now) {
-    if (this.state !== 'race' && this.state !== 'ready') return; const t = this.mine.t, base = { kmh: Math.abs(t.v) * 3.6, boost: t.boost, boosting: t.boosting, haul: this.haul && (!this.free || t.load.mask > 0), role: this.role, lx: t.load.x, lz: t.load.z, count: t.load.count, stuck: t.stuck > 1.5, ents: this.ents, mine: this.mine, lean: this.lean };
+    if (this.state !== 'race' && this.state !== 'ready') return; const t = this.mine.t, base = { kmh: Math.abs(t.v) * 3.6, boost: t.boost, boosting: t.boosting, haul: this.haul && (!this.free || t.load.mask > 0), role: this.role, lx: t.load.x, lz: t.load.z, count: t.load.count, stuck: t.stuck > 1.5, ents: this.ents, mine: this.mine, lean: this.lean, grip: this.grip };
     if (this.free) return this.ui.hudFree({ ...base, jobs: this.jobs, t });
     const o = this.order(), L = this.track.length; this.ui.hud({ ...base, place: o.indexOf(this.mine) + 1, of: this.ents.length, lap: clamp(Math.floor(t.dist / L) + 1, 1, this.laps), laps: this.laps, ms: live ? (this.fin[this.mine.def.eid]?.ms ?? now - this.at) : 0, wrong: t.wrong > 0.8, order: o, frac: clamp(t.dist / (L * this.laps), 0, 1) });
   }

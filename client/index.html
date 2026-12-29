@@ -11,6 +11,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/app.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="KOYUN">
 <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
@@ -28,16 +30,16 @@
   <div id="h-turn" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 42V20M24 8 11 23h26z"/></svg><b id="t-dist"></b><span id="t-name"></span></div>
   <ol id="h-list"></ol>
   <canvas id="h-map" width="320" height="320"></canvas>
-  <div id="h-load" hidden><div class="dial"><i class="safe"></i><i class="warn"></i><b id="h-tilt"></b><b id="h-lean"></b></div><span id="h-cargo">12/12 cargo</span></div>
+  <div id="h-load" hidden><div class="dial"><i class="safe"></i><i class="warn"></i><b id="h-tilt"></b><b id="h-lean"></b></div><span id="h-cargo">12/12 cargo</span><div id="h-grip"><i></i></div></div>
   <div id="h-speed"><svg viewBox="0 0 200 130" aria-hidden="true"><path class="g0" d="M22 112A82 82 0 1 1 178 112"/><path class="g1" id="h-boost" pathLength="100" d="M22 112A82 82 0 1 1 178 112"/><g id="h-ticks"></g><line id="h-needle" x1="100" y1="96" x2="100" y2="34"/><circle cx="100" cy="96" r="7"/></svg><b id="h-kmh">0</b><span>km/h</span></div>
   <div id="h-count"></div><div id="h-toast" role="status"></div><div id="h-warn"></div><div id="h-role"></div>
-  <div class="hud-tr"><button id="b-map" title="Map (M)" hidden>Map</button><button id="b-cam" title="Camera (C)">View</button><button id="b-pause" title="Menu (Esc)">Menu</button></div>
+  <div class="hud-tr"><button id="b-map" title="Map (M)" hidden>Map</button><button id="b-cam" title="Camera (C)">View</button><button id="b-pause" title="Menu (Esc)" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Menu</span></button></div>
 </div>
 
 <div id="touch" hidden>
   <div id="stick"><i></i></div>
-  <div class="tr"><button id="t-reset">Reset</button><button id="t-cam">View</button><button id="t-horn">Horn</button></div>
-  <button id="t-boost">Boost</button><button id="t-brake">Brake</button><button id="t-gas">Gas</button><button id="t-hold">Hold</button>
+  <button id="t-reset" hidden>Back to the road</button><button id="t-horn" aria-label="Horn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l7 4V6l-7 4zM17.500 9a4.500 4.500 0 0 1 0 6"/></svg></button>
+  <button id="t-boost">Boost</button><button id="t-brake">Brake</button><button id="t-gas">Gas</button><button id="t-hold"><span>Hold</span></button>
 </div>
 
 <section id="results" class="panel" hidden></section>

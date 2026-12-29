@@ -290,11 +290,28 @@ export class Bot {
   }
 }
 
+/**
+ * A rider's brace. It works for a short spell, then the arms need a rest. Each brace needs a fresh press,
+ * so keeping the button down does nothing: riders have to save it for the next bump.
+ */
+export const BRACE = 1.4, REST = 2.6;
+export class Grip {
+  constructor() { this.t = 0; this.rest = 0; this.on = false; this.was = false; }
+  /** 0 = just used, 1 = ready. While bracing it shows the strength left. */
+  get ready() { return this.on ? 1 - this.t / BRACE : 1 - this.rest / REST; }
+  step(dt, want) {
+    if (this.on) { this.t += dt; if (!want || this.t >= BRACE) { this.on = false; this.rest = REST * lerp(0.5, 1, Math.min(1, this.t / BRACE)); } }
+    else { this.rest = Math.max(0, this.rest - dt); if (want && !this.was && !this.rest) { this.on = true; this.t = 0; } }
+    this.was = want;
+    return this.on;
+  }
+}
+
 /** AI rider: a delayed, imperfect PD controller. */
 export class AutoRider {
-  constructor(skill = 0.85, seed = 1) { this.skill = skill; this.R = rng(seed); this.x = 0; this.z = 0; this.hold = false; this.q = 0; }
+  constructor(skill = 0.85, seed = 1) { this.skill = skill; this.R = rng(seed); this.x = 0; this.z = 0; this.hold = false; this.q = 0; this.grip = new Grip(); }
   update(dt, load) {
-    if ((this.q -= dt) < 0) { this.q = 0.16; this.nx = (this.R() - 0.5) * 0.3; this.tx = -(load.x * 5.2 + load.vx * 1.5) * this.skill + this.nx; this.tz = -(load.z * 5.2 + load.vz * 1.5) * this.skill; this.hold = Math.hypot(load.x, load.z) < 0.09 && Math.hypot(load.vx, load.vz) > 0.25; }
+    if ((this.q -= dt) < 0) { this.q = 0.16; this.nx = (this.R() - 0.5) * 0.3; this.tx = -(load.x * 5.2 + load.vx * 1.5) * this.skill + this.nx; this.tz = -(load.z * 5.2 + load.vz * 1.5) * this.skill; this.want = Math.hypot(load.x, load.z) < 0.09 && Math.hypot(load.vx, load.vz) > 0.25; } this.hold = this.grip.step(dt, !!this.want);
     this.x = damp(this.x, clamp(this.tx || 0, -1, 1), 7, dt); this.z = damp(this.z, clamp(this.tz || 0, -1, 1), 7, dt);
   }
 }

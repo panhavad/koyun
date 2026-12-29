@@ -6,7 +6,7 @@ Drive Cambodian walking tractors through the real streets of Phnom Penh: deliver
 
 ## Modes
 
-- **Free ride.** 81 km of real streets and about 4,300 buildings around the Royal Palace, Wat Phnom, the Central Market, Independence Monument and the riverside. Take delivery jobs, follow the GPS, find the landmarks and earn riel. Friends can join and share a tractor.
+- **Free ride.** 81 km of real streets and about 4,300 buildings around the Royal Palace, Wat Phnom, the Central Market, Independence Monument and the riverside. Take delivery jobs, follow the GPS, find the landmarks and earn riel. Friends can join, on their own tractor or as riders on yours.
 - **Race.** Six tractors, first across the line. AI fills the empty seats.
 - **Haul.** One player drives while riders stand on the trailer and lean against the tilt so the load stays on. Each lost item adds 4 seconds. Up to three crews can race each other, and AI covers any missing driver or rider.
 
@@ -14,11 +14,23 @@ Drive Cambodian walking tractors through the real streets of Phnom Penh: deliver
 |---|---|---|
 | Keyboard | WASD or arrows, Shift boost, Space brake, R reset, C view, H horn | WASD lean, Space brace |
 | Free ride | J jobs, M map (click a place for directions) | |
-| Phone | Left stick, Gas, Brake, Boost, optional tilt steering | Left stick leans, Hold braces |
+| Phone | Stick and Boost on the left, Gas and Brake on the right, optional tilt steering. Tap Boost to keep it on | Left stick leans, Hold braces |
+
+A brace lasts 1.4 seconds and then needs up to 2.6 seconds of rest, so riders have to save it for bumps and corners.
+
+![Driving and riding on a phone](docs/mobile.jpg)
+
+## Sharing a tractor in free ride
+
+In the room, tap **Ride** on a friend's tractor. Everyone aboard sees the same delivery, route, clock and cargo, and anyone can pick the next job. Each rider makes a job worth 40% more and the money is split equally, so two people get 70% of the solo price each. The load is only loosely tied when riders are aboard, so steadying it is real work. If the driver leaves, a rider takes over with the delivery intact.
+
+## Full screen and installing on a phone
+
+**Full screen** is in the pause menu and in Settings. iPhones do not allow it for web pages, so there the button shows how to add KOYUN to the home screen, where it always opens full screen. The menu also suggests installing on any phone. Installing needs HTTPS, which your tunnel provides.
 
 ## Money and garage
 
-Deliveries pay by distance, cargo type, how much of the load survives and whether you arrive on time. Races and first visits to landmarks pay too. Spend it in the garage on engine, tyres, brakes, fuel tank, straps and trailer, or on paint, wheels, roofs, extras and horns. Guests keep their garage in the browser. Google players keep it on the server, and the first sign-in brings guest progress along. Room hosts can switch upgrades off for an even race.
+Deliveries pay by distance, cargo type, how much of the load survives and whether you arrive on time. Races and first visits to landmarks pay too. Spend it in the garage on engine, tyres, brakes, fuel tank, straps and trailer, or on paint, wheels, roofs, extras and horns. Guests keep their garage in the browser. Google players keep it on the server, and the first sign-in brings guest progress along. An app added to an iPhone home screen has its own storage, so guests start a fresh garage there. Room hosts can switch upgrades off for an even race.
 
 ## Deploy
 
@@ -63,6 +75,8 @@ npm test
 | `client/src/net.js` | Snapshots, interpolation, clock sync, reconnect |
 | `server/` | Static files, sign-in, admin, rooms and message relay. It runs no physics |
 | `tools/` | Offline asset pipeline (`map.mjs`, then `city.mjs`, `assets.mjs`, `models.mjs`) and browser checks |
+
+`node tools/phone.mjs` photographs the main screens at four phone sizes and reports controls that overlap. `node tools/crew.mjs <url> <data dir>` plays one shared delivery with a driver and a rider.
 
 If a change affects rendering, run `node tools/smooth.mjs medium 30` before and after it. It races for 30 seconds and reports frame pacing, late frames and mid-race shader compiles. Results vary with machine load, so alternate old and new runs.
 

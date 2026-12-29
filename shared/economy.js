@@ -29,7 +29,7 @@ export const CARGO_TYPES = {
   pots: { name: 'Clay pots', rate: 1.6, wobble: 1.35, from: ['market', 'street240', 'museum'] },
   wedding: { name: 'Wedding banquet', rate: 1.9, wobble: 1.2, hurry: 0.9, from: ['raffles', 'cambodiana', 'sorya'] },
 };
-export const SIGHT_REWARD = 10000, TOTAL_CARGO = 12;
+export const SIGHT_REWARD = 10000, TOTAL_CARGO = 12, CREW_BONUS = 0.4;
 
 const int = (v, lo, hi) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : lo);
 export const freshGarage = () => ({ money: 20000, up: cleanLevels(), own: [], look: cleanLook(), sights: [], stats: { jobs: 0, metres: 0, earned: 0 } });
@@ -54,12 +54,15 @@ export function cleanGarage(g) {
 /** Seconds allowed for a drive of `metres`. */
 export const jobTime = (metres, type) => Math.round((22 + metres / 8.2) * (CARGO_TYPES[type]?.hurry || 1));
 
-/** Pay for a delivery. `late` is seconds over the limit; losing cargo hurts more than being late. */
-export function jobPay({ metres, type, kept, late = 0, level = 0 }) {
+/**
+ * One person's pay for a delivery. `late` is seconds over the limit; losing cargo hurts more than being late.
+ * A crew shares the money equally, and every rider aboard makes the job itself worth 40% more.
+ */
+export function jobPay({ metres, type, kept, late = 0, level = 0, crew = 1 }) {
   const c = CARGO_TYPES[type];
   if (!c) return 0;
   const m = Math.min(5000, Math.max(0, metres)), k = Math.min(TOTAL_CARGO, Math.max(0, kept)) / TOTAL_CARGO;
-  return Math.max(0, Math.round((9000 + m * 21) * c.rate * (1 + 0.12 * level) * k ** 1.4 * (late <= 0 ? 1.25 : Math.max(0.4, 1 - late / 90)) / 100) * 100);
+  return Math.max(0, Math.round((9000 + m * 21) * c.rate * (1 + 0.12 * level) * k ** 1.4 * (late <= 0 ? 1.25 : Math.max(0.4, 1 - late / 90)) * (1 + CREW_BONUS * (crew - 1)) / crew / 100) * 100);
 }
 export const racePay = (place, metres, haul) => Math.round((8000 + metres * 4.5) * ([1.8, 1.35, 1.1, 0.8, 0.65, 0.5][place - 1] ?? 0.5) * (haul ? 1.3 : 1) / 100) * 100;
 
@@ -85,7 +88,7 @@ export function act(g, a) {
     case 'driver': g.look.a = int(a.i, 0, 5); return { ok: true };
     case 'job': {
       if (!Object.hasOwn(CARGO_TYPES, a.type)) return { error: 'Unknown cargo.' };
-      const metres = int(a.metres, 0, 5000), r = pay(jobPay({ metres, type: a.type, kept: int(a.kept, 0, TOTAL_CARGO), late: Math.max(0, +a.late || 0), level: g.up.deck }));
+      const metres = int(a.metres, 0, 5000), r = pay(jobPay({ metres, type: a.type, kept: int(a.kept, 0, TOTAL_CARGO), late: Math.max(0, +a.late || 0), level: int(a.level ?? g.up.deck, 0, MAX_LEVEL), crew: int(a.crew ?? 1, 1, 6) }));
       g.stats.jobs++; g.stats.metres += metres;
       return r;
     }

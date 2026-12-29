@@ -1,0 +1,18 @@
+// Phone screens in both orientations, saved to raw/ph_*.jpg. Reports controls that overlap or leave the screen.
+import { chromium } from 'playwright-core';
+const only = process.argv[2]?.split(',');
+const b = await chromium.launch({ channel: 'msedge', headless: true, args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu'] });
+const sizes = { land: [844, 390], port: [390, 844], small: [640, 320], tiny: [360, 640] };
+const clash = () => { const q = ['#stick', '#t-boost', '#t-gas', '#t-brake', '#t-horn', '#t-hold', '#h-job', '.hud-tl', '#h-turn', '#h-map', '#b-pause', '#h-speed', '#h-load'].map(s => [s, document.querySelector(s)]).filter(([, e]) => e && e.offsetParent !== null && e.getClientRects().length && getComputedStyle(e).display !== 'none').map(([s, e]) => [s, e.getBoundingClientRect()]), out = []; q.forEach(([s, a], i) => { if (a.left < 0 || a.top < 0 || a.right > innerWidth + 0.5 || a.bottom > innerHeight + 0.5) out.push(s + ' off screen'); for (const [t, c] of q.slice(i + 1)) if (a.left < c.right - 1 && c.left < a.right - 1 && a.top < c.bottom - 1 && c.top < a.bottom - 1) out.push(s + ' over ' + t); }); return out; };
+for (const [k, [w, h]] of Object.entries(sizes)) {
+  if (only && !only.includes(k)) continue;
+  const c = await b.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36' }), p = await c.newPage(); p.on('pageerror', e => console.log('ERR', e.stack.slice(0, 300)));
+  await p.addInitScript(() => localStorage.setItem('koyun', localStorage.getItem('koyun') || JSON.stringify({ mode: 'race', quality: 'low', name: 'Dara' })));
+  const shot = n => p.screenshot({ path: `raw/ph_${k}_${n}.jpg`, type: 'jpeg', quality: 85 }), run = f => p.evaluate(f), fits = async (n, s) => { const o = await p.evaluate(q => { const e = document.querySelector(q); return e.scrollHeight - e.clientHeight; }, s); await shot(n); if (o > 1) console.log(k, n, 'scrolls by', o); };
+  await p.goto('http://localhost:5210/', { waitUntil: 'commit' }); await p.waitForFunction(() => window.app?.phase && document.querySelector('#boot').classList.contains('off'), null, { timeout: 120000 }); await p.waitForTimeout(700);
+  await fits('menu', '#menu'); await run(() => app.ui.shop('up')); await fits('shop', '#menu'); await run(() => { app.ui.menu(); app.ui.settings(); }); await p.waitForTimeout(200); await fits('settings', '#dlg'); await run(() => app.ui.install()); await fits('install', '#dlg'); await run(() => app.ui.help()); await fits('help', '#dlg');
+  await run(async () => { app.ui.close(); await app.solo(); }); await p.waitForTimeout(5200); console.log(k, 'race', await run(clash)); await shot('race');
+  await run(async () => { await app.home(); app.save({ mode: 'free' }); await app.solo(); }); await p.waitForTimeout(700); await fits('jobs', '#dlg'); await run(() => { app.ui.close(); const J = app.game.jobs; J.offers.sort((a, b) => b.away - a.away); J.accept(0); J.phase = 'drop'; J.job.left = 95; app.game.mine.t.load.fill(true, 1, 0.6); }); await p.waitForTimeout(2600); console.log(k, 'free', await run(clash)); await shot('free');
+  await run(() => app.pause()); await p.waitForTimeout(150); await fits('pause', '#dlg'); await run(() => { app.ui.close(); app.ui.bigMap(); }); await fits('map', '#dlg'); await run(() => { app.ui.close(); app.game.role = 'rider'; app.ui.role('rider'); }); await p.waitForTimeout(500); await run(() => { app.input.touch.hold = true; }); await p.waitForTimeout(700); console.log(k, 'rider', await run(clash)); await shot('rider'); await c.close();
+}
+await b.close();

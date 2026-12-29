@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { str, num, SKIES } from './store.js';
-import { cleanLook, cleanLevels } from '../shared/economy.js';
+import { cleanLook, cleanLevels, jobPay, jobTime, CARGO_TYPES } from '../shared/economy.js';
 
 const CODE = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const GRACE = 15000, LOAD_TIMEOUT = 30000, COUNTDOWN = 5000, FINISH_WINDOW = 75000;
@@ -10,14 +10,24 @@ const BOT_NAMES = ['Sokha', 'Dara', 'Bopha', 'Vuthy', 'Srey Mom', 'Rithy'];
 export const look = cleanLook;
 const MODES = ['race', 'haul', 'free'];
 const crewed = e => e.driver || e.riders.length;
+const place = v => str(v, 16);
+/** An entity without the delivery bookkeeping. */
+const plain = ({ job, deal, ...e }) => e;
+
+/** A delivery as described by a driver's browser, reduced to known fields. */
+function cleanJob(j) {
+  if (!j || typeof j !== 'object' || !Object.hasOwn(CARGO_TYPES, j.type)) return null;
+  const metres = Math.round(num(j.metres, 0, 5000, 0));
+  return { id: Math.round(num(j.id, 0, 1e9, 0)), type: j.type, from: place(j.from), to: place(j.to), metres, time: jobTime(metres, j.type), left: num(j.left, -3600, 3600, 0), away: Math.round(num(j.away, 0, 1e4, 0)) };
+}
 
 /**
  * Rooms are deliberately thin: every client simulates its own tractor. The server only
  * relays snapshots, arbitrates membership, roles and start time, and collects finishes.
  */
 export class Rooms {
-  constructor({ config, tracks, onResult = () => {}, now = Date.now }) {
-    Object.assign(this, { config, tracks, onResult, now });
+  constructor({ config, tracks, onResult = () => {}, onPay = () => null, now = Date.now }) {
+    Object.assign(this, { config, tracks, onResult, onPay, now });
     this.rooms = new Map();
   }
 
@@ -123,6 +133,8 @@ export class Rooms {
   start(room, p) {
     if (room.host !== p.pid || room.state !== 'lobby') return;
     const s = room.settings, cfg = this.config(), ents = [];
+    // the AI only knows race tracks, so in the open city the first rider takes an empty driver's seat
+    if (s.mode === 'free') for (const q of room.players) if (!room.players.some(o => o.crew === q.crew && o.role === 'driver')) q.role = 'driver';
     for (const c of [...new Set(room.players.map(q => q.crew))].sort()) {
       const crew = room.players.filter(q => q.crew === c), d = crew.find(q => q.role === 'driver'), riders = crew.filter(q => q !== d);
       ents.push({ driver: d?.pid || null, riders: riders.map(r => r.pid), owner: d?.pid || room.host, look: (d || riders[0]).look, up: s.tuned ? (d || riders[0]).up : cleanLevels(), name: d ? d.name : 'AI driver' });
@@ -167,6 +179,44 @@ export class Rooms {
     this.send(room, { t: 'finish', f });
     if (this.everyoneIn(room)) this.results(room, 2500);
     else if (!room.timers.end && crewed(e)) this.results(room, FINISH_WINDOW);
+  }
+
+  /** Free ride: the driver's browser runs the delivery, the server passes it on to the riders of that tractor. */
+  shareJob(room, p, m) {
+    const e = room.entities.find(q => q.driver === p.pid);
+    if (!e || room.state !== 'race' || room.settings.mode !== 'free') return;
+    const job = cleanJob(m.job), phase = job && ['pickup', 'drop', 'paying'].includes(m.phase) ? m.phase : null;
+    e.job = { t: 'job', job: phase && job, phase, offers: (Array.isArray(m.offers) ? m.offers : []).slice(0, 3).map(cleanJob).filter(Boolean), way: m.way ? place(m.way) : null, level: p.up?.deck || 0 };
+    if (!e.job.job) e.deal = null;
+    else if (e.deal?.id !== job.id) e.deal = { ...job, at: 0 };
+    if (e.deal && phase === 'drop' && !e.deal.at) e.deal.at = this.now();
+    this.toCrew(room, e, e.job, p);
+  }
+
+  toCrew(room, e, msg, except) {
+    const s = JSON.stringify(msg);
+    for (const q of room.players) if (q !== except && !q.gone && (e.driver === q.pid || e.riders.includes(q.pid))) q.send(s);
+  }
+
+  /** Riders can pick a delivery or a destination; the driver's browser acts on it. */
+  ask(room, p, m) {
+    const e = room.entities.find(q => q.riders.includes(p.pid)), d = e && room.players.find(q => q.pid === e.driver);
+    if (d && !d.gone) d.send(JSON.stringify({ t: 'ask', what: str(m.what, 8), id: typeof m.id === 'number' ? m.id : place(m.id), by: p.name }));
+  }
+
+  /** Pays everyone on the tractor the same share. The cargo, distance and start time are the ones seen at pickup. */
+  deliver(room, p, m) {
+    const e = room.entities.find(q => q.driver === p.pid), D = e?.deal;
+    if (!D?.at || D.id !== m.id || room.state !== 'race') return;
+    const took = (this.now() - D.at) / 1000;
+    if (took < Math.min(60, D.time * 0.28)) { e.deal = null; return p.send(JSON.stringify({ t: 'pay', id: D.id, error: 'That was too quick to be paid.' })); }
+    const crew = [e.driver, ...e.riders].map(id => room.players.find(q => q.pid === id)).filter(Boolean);
+    const act = { do: 'job', type: D.type, metres: D.metres, kept: Math.round(num(m.kept, 0, MAX_CARGO, 0)), late: Math.max(num(m.late, 0, 3600, 0), took - D.time - 4, 0), level: p.up?.deck || 0, crew: crew.length }, paid = jobPay(act);
+    e.deal = null;
+    for (const q of crew) {
+      const msg = JSON.stringify({ t: 'pay', id: D.id, act, to: D.to, paid, garage: this.onPay(q, act), names: crew.map(o => o.name) });
+      if (q.gone) (q.owed ||= []).push(msg); else q.send(msg);
+    }
   }
 
   everyoneIn(room) { return room.settings.mode !== 'free' && room.entities.filter(crewed).every(e => room.finishes[e.eid]); }
@@ -218,7 +268,11 @@ export class Rooms {
     const r = p.room;
     if (!r) return;
     this.sync(r);
-    if (r.state === 'race') p.send(JSON.stringify({ t: 'owners', entities: r.entities }));
+    if (r.state !== 'race') return;
+    p.send(JSON.stringify({ t: 'owners', entities: r.entities.map(plain) }));
+    const e = r.entities.find(q => q.riders.includes(p.pid));
+    if (e?.job) p.send(JSON.stringify(e.job));
+    for (const s of p.owed?.splice(0) || []) p.send(s);
   }
 
   leave(p) {
@@ -239,7 +293,7 @@ export class Rooms {
       }
       if (e.owner === p.pid) e.owner = e.driver || room.host;
     }
-    if (room.state !== 'lobby') this.send(room, { t: 'owners', entities: room.entities });
+    if (room.state !== 'lobby') this.send(room, { t: 'owners', entities: room.entities.map(plain) });
     if (room.state === 'race' && this.everyoneIn(room)) this.results(room, 1500);
     this.sync(room);
   }
@@ -286,6 +340,9 @@ export class Rooms {
       case 'loaded': this.loaded(room, p); break;
       case 'finish': this.finish(room, p, m); break;
       case 'again': this.again(room, p); break;
+      case 'job': this.shareJob(room, p, m); break;
+      case 'ask': this.ask(room, p, m); break;
+      case 'deliver': this.deliver(room, p, m); break;
       case 'drop': {
         const e = room.entities[m.eid];
         if (e?.owner === p.pid) this.send(room, { t: 'drop', eid: e.eid, i: m.i & 15, x: num(m.x, -1, 1, 0), z: num(m.z, -1, 1, 0) }, p);

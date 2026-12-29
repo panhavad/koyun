@@ -82,13 +82,13 @@ const SHADERS = {
    if(uOn.y>.5){ vec2 e=vec2(0.,1.6)/uRes; vec4 s=texture(tSSR,v)*.5+texture(tSSR,v+e*1.6)*.25+texture(tSSR,v-e*1.6)*.25; c=mix(c,s.rgb,clamp(s.a,0.,1.)); }
    o=vec4(E(c),step(1.5,m.a)); }`,
   // temporal upsampling: each frame samples slightly different points; history is re-aligned using depth and camera motion
-  taa: `uniform sampler2D tCur,tHist; uniform highp sampler2D tDepth; uniform mat4 uRe; uniform vec2 uJit,uIn,uOut; uniform float uReset;
+  taa: `uniform sampler2D tCur,tHist; uniform highp sampler2D tDepth; uniform mat4 uRe,uIR,uMove[12]; uniform vec3 uAt[12]; uniform vec2 uJit,uIn,uOut; uniform float uReset;
   
   void main(){ vec2 s=(v+uJit)*uIn; ivec2 ip=ivec2(floor(s)),mx=ivec2(uIn)-1; vec2 d=s-(vec2(ip)+.5);
-   vec4 k0=texelFetch(tCur,clamp(ip,ivec2(0),mx),0); vec3 c0=k0.rgb,m1=c0,m2=c0*c0,mn=c0,mxc=c0; float w0=exp(-2.2*dot(d,d)),ws=w0; vec3 cs=c0*w0; float z=texelFetch(tDepth,clamp(ip,ivec2(0),mx),0).r,mv=k0.a;
-   for(int i=0;i<TAPS;i++){ ivec2 q= i<4 ? ((i>>1)==0 ? ivec2((i&1)*2-1,0) : ivec2(0,(i&1)*2-1)) : ivec2((i&1)*2-1,((i>>1)&1)*2-1); ivec2 p=clamp(ip+q,ivec2(0),mx); vec4 kc=texelFetch(tCur,p,0); vec3 c=kc.rgb; m1+=c; m2+=c*c; mn=min(mn,c); mxc=max(mxc,c); vec2 e=vec2(q)-d; float w=exp(-2.2*dot(e,e)); cs+=c*w; ws+=w; if(i<4){ float zz=texelFetch(tDepth,p,0).r; if(zz<z){z=zz; mv=kc.a;} } }
+   vec4 k0=texelFetch(tCur,clamp(ip,ivec2(0),mx),0); vec3 c0=k0.rgb,m1=c0,m2=c0*c0,mn=c0,mxc=c0; float w0=exp(-2.2*dot(d,d)),ws=w0; vec3 cs=c0*w0; float g0=exp(-.8*dot(d,d)),gs=g0; vec3 gc=c0*g0; float z=texelFetch(tDepth,clamp(ip,ivec2(0),mx),0).r,mv=k0.a;
+   for(int i=0;i<TAPS;i++){ ivec2 q= i<4 ? ((i>>1)==0 ? ivec2((i&1)*2-1,0) : ivec2(0,(i&1)*2-1)) : ivec2((i&1)*2-1,((i>>1)&1)*2-1); ivec2 p=clamp(ip+q,ivec2(0),mx); vec4 kc=texelFetch(tCur,p,0); vec3 c=kc.rgb; m1+=c; m2+=c*c; mn=min(mn,c); mxc=max(mxc,c); vec2 e=vec2(q)-d; float w=exp(-2.2*dot(e,e)); cs+=c*w; ws+=w; float g=exp(-.8*dot(e,e)); gc+=c*g; gs+=g; if(i<4){ float zz=texelFetch(tDepth,p,0).r; if(zz<z){z=zz; mv=kc.a;} } }
    float n=float(TAPS+1); vec3 cur=cs/ws,mu=m1/n,sd=sqrt(max(vec3(0.),m2/n-mu*mu));
-   vec4 pc=uRe*vec4(v*2.-1.,z*2.-1.,1.); vec2 pv=pc.xy/pc.w*.5+.5; vec2 vel=mv>.5?vec2(0.):v-pv; pv=v-vel;
+   vec4 pc=uRe*vec4(v*2.-1.,z*2.-1.,1.); vec2 pv=pc.xy/pc.w*.5+.5; if(mv>.5){ vec4 r=uIR*vec4(v*2.-1.,z*2.-1.,1.); vec3 p=r.xyz/r.w; float b=1e9; int k=0; for(int i=0;i<12;i++){ vec3 e=p-uAt[i]; float q=dot(e,e); if(q<b){b=q;k=i;} } pc=uMove[k]*vec4(v*2.-1.,z*2.-1.,1.); pv=pc.xy/pc.w*.5+.5; } vec2 vel=v-pv;
    vec4 h; 
    #ifdef BICUBIC
    { vec2 sp=pv*uOut,t1=floor(sp-.5)+.5,f=sp-t1,a0=f*(-.5+f*(1.-.5*f)),a1=1.+f*f*(-2.5+1.5*f),a2=f*(.5+f*(2.-1.5*f)),a3=f*f*(-.5+.5*f),a12=a1+a2; vec2 t0=(t1-1.)/uOut,t3=(t1+2.)/uOut,t12=(t1+a2/a12)/uOut; float g=a12.x*a0.y+a0.x*a12.y+a12.x*a12.y+a3.x*a12.y+a12.x*a3.y;
@@ -96,8 +96,8 @@ const SHADERS = {
    #else
    h=texture(tHist,pv);
    #endif
-   float px=length(vel*uOut); vec3 hc=h.rgb,lo=max(mn,mu-sd*1.6),hi=min(mxc,mu+sd*1.6); hc=clamp(hc,lo,hi);
-   float a=mix(.05,.12,w0)+clamp(px*.002,0.,.06); if(mv>.5) a=max(a,.2); if(uReset>.5||pv.x<0.||pv.y<0.||pv.x>1.||pv.y>1.) a=1.;
+   float px=length(vel*uOut); vec3 hc=h.rgb,lo=max(mn,mu-sd*1.6),hi=min(mxc,mu+sd*1.6); vec3 kept=clamp(hc,lo,hi); float lost=clamp(length(hc-kept)*9.,0.,1.); hc=kept;
+   float a=mix(.05,.12,w0)+clamp(px*.002,0.,.06); if(mv>.5) a=max(a,.08); bool gone=uReset>.5||pv.x<0.||pv.y<0.||pv.x>1.||pv.y>1.; if(gone) a=1.; vec3 soft=gc/gs; cur=mix(cur,soft,gone?1.:lost); hc=mix(hc,soft,lost*.7);
    float dn=fract(52.9829189*fract(dot(gl_FragCoord.xy+uJit*9e4,vec2(.06711056,.00583715))))-.5; o=vec4(mix(hc,cur,a)+dn/900.,k0.a); }`,
   final: `uniform sampler2D tHist,tBloom,tRays; uniform vec4 uOn; uniform vec2 uRes; uniform float uExp,uT,uRay,uBlur,uSharp; uniform mat4 uRe; uniform vec3 uLift,uGain; uniform highp sampler2D tDepth;
   vec3 aces(vec3 c){ c*=uExp/.6; c=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*c; c=(c*(c+.0245786)-.000090537)/(c*(.983729*c+.4329510)+.238081); return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*c,0.,1.); }
@@ -131,7 +131,7 @@ export class Engine {
     this.hemi = new THREE.HemisphereLight(0x9db8dc, 0x8a6a4c, 0.35); this.scene.add(this.hemi);
     this.quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))); this.quad.frustumCulled = false; this.qcam = new THREE.Camera();
     this.black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); this.black.needsUpdate = true;
-    this.scale = 1; this.ft = 16; this.targets = []; this.fit = []; this.hist = []; this.motion = 1; this.prevVP = new THREE.Matrix4(); this.settle(); this.pmrem = new THREE.PMREMGenerator(r);
+    this.scale = 1; this.ft = 16; this.targets = []; this.fit = []; this.hist = []; this.movers = []; this.motion = 1; this.prevVP = new THREE.Matrix4(); this.settle(); this.pmrem = new THREE.PMREMGenerator(r);
     this.makeSky(); this.q = QUALITY.medium; this.cheap = false;
   }
 
@@ -192,7 +192,7 @@ export class Engine {
     P.up = this.bl.slice(1).map(b => { const p = new Pass(SHADERS.up, { t: tx(b), uPx: px(b, 0.5, 0.5) }); Object.assign(p.m, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation, transparent: true }); return p; });
     const uIn = { value: new THREE.Vector2() }, uOut = { value: new THREE.Vector2() }, uRe = (this.uRe = { value: new THREE.Matrix4() }), uOn = (this.uOn = { value: new THREE.Vector4(q.ao ? 1 : 0, q.ssr ? 1 : 0, q.rays ? 1 : 0, 0) }); this.fit.push(() => { uIn.value.set(this.W, this.H); uOut.value.set(this.cw, this.ch); });
     P.comp = new Pass(SHADERS.comp, { tMain, tAO: tx(q.ao && this.ao1), tSSR: tx(q.ssr && this.ssr), uOn, uRes: uIn });
-    P.taa = new Pass(SHADERS.taa, { tCur: tx(this.lit), tHist: tx(this.hist[0]), tDepth, uRe, uJit: { value: new THREE.Vector2() }, uIn, uOut, uReset: { value: 1 } }, { TAPS: 8, ...(q.bicubic && { BICUBIC: 1 }) });
+    P.taa = new Pass(SHADERS.taa, { tCur: tx(this.lit), tHist: tx(this.hist[0]), tDepth, uRe, uJit: { value: new THREE.Vector2() }, uIn, uOut, uReset: { value: 1 }, uIR: { value: new THREE.Matrix4() }, uMove: { value: Array.from({ length: 12 }, () => new THREE.Matrix4()) }, uAt: { value: Array.from({ length: 12 }, () => new THREE.Vector3(1e5, 0, 0)) } }, { TAPS: 8, ...(q.bicubic && { BICUBIC: 1 }) });
     P.fin = new Pass(SHADERS.final, { tHist: tx(this.hist[0]), tDepth, tBloom: tx(this.bl[0]), tRays: tx(q.rays && this.r1), uOn, uRes: uOut, uRe, uExp: { value: 1 }, uT: { value: 0 }, uRay: { value: 0 }, uBlur: { value: 0 }, uSharp: { value: q.bicubic ? 0.35 : 0.6 }, uLift: { value: new THREE.Vector3(0.7, 0.9, 1.35) }, uGain: { value: new THREE.Vector3(1.03, 1, 0.965) } }, { BLUR: q.bicubic ? 12 : 8 });
   }
 
@@ -259,7 +259,14 @@ export class Engine {
     const r = this.renderer, c = this.camera, P = this.p, S = this.scene; if (this.dirty) { this.dirty = false; this.resize(); } U.uTime.value += dt; r.info.reset(); c.updateMatrixWorld();
     // sub-pixel camera offset, applied to the draw matrix only so culling and shadow fitting stay put
     const J = HALTON[(this.frame = (this.frame || 0) + 1) % 16], pm = c.projectionMatrix.elements, jx = J[0] * 2 / this.W, jy = J[1] * 2 / this.H, VP = (this._vp ||= new THREE.Matrix4()).multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse), IV = (this._iv ||= new THREE.Matrix4()).multiplyMatrices(c.matrixWorld, c.projectionMatrixInverse);
-    this.uRe.value.multiplyMatrices(this.prevVP, IV); this.prevVP.copy(VP); U.uPh.value = (this.frame % 16) * 5.588; this.onDraw?.(c);
+    this.uRe.value.multiplyMatrices(this.prevVP, IV);
+    // each tractor half (engine unit, trailer) reports its own rigid motion since the last frame
+    const TU = P.taa.u, rel = (this._rel ||= new THREE.Matrix4()).copy(c.matrixWorld).setPosition(0, 0, 0); TU.uIR.value.multiplyMatrices(rel, c.projectionMatrixInverse);
+    for (let i = 0; i < 12; i++) {
+      const v = this.movers[i], at = TU.uAt.value[i], M = TU.uMove.value[i]; if (!v) { at.set(1e5, 0, 0); continue; } const now = v.o.matrixWorld; if (!v.prev) v.prev = now.clone();
+      M.copy(now).invert().premultiply(v.prev).premultiply(this.prevVP).multiply(IV); at.set(0, v.y, v.z).applyMatrix4(now).sub(c.position); v.prev.copy(now);
+    }
+    this.prevVP.copy(VP); U.uPh.value = (this.frame % 16) * 5.588; this.onDraw?.(c);
     pm[8] -= jx; pm[9] -= jy; r.setRenderTarget(this.main); r.clear(); r.render(S, c); pm[8] += jx; pm[9] += jy;
     const e = c.projectionMatrix.elements; this.uP.value.set(1 / e[0], 1 / e[5], c.near, c.far);
     if (P.ao) { P.ao.u.uProj.value = e[5] * 0.5; this.blit(P.ao, this.ao1); this.blit(P.abx, this.ao2); this.blit(P.aby, this.ao1); }

@@ -27,7 +27,7 @@ export class Game {
     this.clear(); this.cfg = cfg; this.free = cfg.settings.mode === 'free'; const def = this.free ? { id: 'free' } : this.world.map.tracks.find(t => t.id === cfg.settings.track); await this.engine.setSky(cfg.settings.sky); const T = (this.track = await this.world.build(def, progress)); T.populate?.(cfg.seed); this.world.dress(T);
     if (this.crowdFor !== this.world.key) { this.crowdFor = this.world.key; if (this.free) this.people.folk(T, this.world, this.engine.q.crowd); else this.world.group.add(this.people.crowd(T, this.world, this.engine.q.crowd)); }
     if (this.free) this.cars(T); else this.traffic = null;
-    this.haul = cfg.settings.mode !== 'race'; this.laps = cfg.settings.laps; cfg.entities.forEach((e, i) => this.addEntity(e, i)); this.mine = this.ents.find(e => e.def.driver === cfg.me || e.def.riders.includes(cfg.me)) || this.ents[0]; this.role = this.mine.def.driver === cfg.me ? 'driver' : 'rider'; this.at = Infinity; this.state = 'ready'; this.jobs.stop(); this.fin = {}; this.last = 9; this.camSnap = true; this.pose(0.016); return this;
+    this.haul = cfg.settings.mode !== 'race'; this.laps = cfg.settings.laps; cfg.entities.forEach((e, i) => this.addEntity(e, i)); this.mine = this.ents.find(e => e.def.driver === cfg.me || e.def.riders.includes(cfg.me)) || this.ents[0]; this.role = this.mine.def.driver === cfg.me ? 'driver' : 'rider'; this.at = Infinity; this.state = 'ready'; this.jobs.stop(); this.fin = {}; this.last = 9; this.camSnap = true; this.pose(0.016); this.engine.movers = this.ents.slice(0, 6).flatMap(e => [{ o: e.m.head, y: 0.8, z: 0.1 }, { o: e.m.trailer, y: 1, z: -3.1 }]); return this;
   }
 
   addEntity(def, i) {
@@ -65,7 +65,7 @@ export class Game {
 
   owners(list) { for (const d of list) { const e = this.ents[d.eid]; if (!e) continue; const crew = e.def.riders.join() !== d.riders.join(); e.def = { ...e.def, ...d }; const own = d.owner === this.cfg.me; if (own && !e.own) { e.t.lastS = e.t.loc.s; e.t.stuck = 0; } e.own = own; if (crew) { this.staff(e); this.collect(e); } } const m = this.mine; if (m) this.role = m.def.driver === this.cfg.me ? 'driver' : 'rider'; this.ui.role?.(this.role); }
 
-  clear() { for (const e of this.ents) { e.m.root.removeFromParent(); e.m.mat.dispose(); } this.ents = []; for (const d of this.debris) d.o.removeFromParent(); this.debris = []; for (const p of this.models.pools || []) p.count = 0; this.fx.clear(); this.audio.ctx && this.audio.stopEngines(); this.state = 'idle'; this.mine = null; }
+  clear() { this.engine.movers = []; for (const e of this.ents) { e.m.root.removeFromParent(); e.m.mat.dispose(); } this.ents = []; for (const d of this.debris) d.o.removeFromParent(); this.debris = []; for (const p of this.models.pools || []) p.count = 0; this.fx.clear(); this.audio.ctx && this.audio.stopEngines(); this.state = 'idle'; this.mine = null; }
 
   progress(e) { return e.def.eid in this.fin ? 1e7 - this.fin[e.def.eid].total : e.t.dist; }
   order() { return [...this.ents].sort((a, b) => this.progress(b) - this.progress(a)); }

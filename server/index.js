@@ -5,8 +5,8 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { Store, str, num } from './store.js';
+import { GoogleLogin, GoogleError, CALLBACK } from './google.js';
 import { Rooms, look, LOST_MS, MAX_CARGO, TOP_SPEED } from './rooms.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..');
@@ -14,7 +14,7 @@ const dev = process.argv.includes('--dev');
 const PORT = +(process.env.PORT || (dev ? 5210 : 80));
 const store = new Store(process.env.DATA_DIR || path.join(root, 'data'));
 const tracks = JSON.parse(fs.readFileSync(path.join(here, 'tracks.json'), 'utf8'));
-const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
+const google = new GoogleLogin();
 
 if (!store.data.admin) {
   const pw = process.env.ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
@@ -73,6 +73,7 @@ function limited(key, max, ms) {
 }
 
 const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+const redirect = (res, to) => { res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(); };
 const readBody = req => new Promise((ok, no) => {
   let s = '';
   req.on('data', d => { s += d; if (s.length > 20000) { no(new Error('Request too large')); req.destroy(); } });
@@ -88,26 +89,38 @@ async function api(req, res, url) {
     case 'GET /api/config': {
       const u = userOf(req), rec = u && store.data.users[u.sub];
       return json(res, 200, {
-        google: c.googleEnabled && c.googleClientId ? c.googleClientId : null, guests: c.allowGuests, maxPlayers: c.maxPlayers,
+        google: store.googleReady, guests: c.allowGuests, maxPlayers: c.maxPlayers,
         laps: c.laps, bots: c.bots, botSkill: c.botSkill, cargo: c.cargoDifficulty, sky: c.sky, announcement: c.announcement,
         tracks, admin: isAdmin(req), user: u ? { name: u.name, picture: u.picture, races: rec?.races || 0, wins: rec?.wins || 0 } : null,
       });
     }
-    case 'POST /api/auth/google': {
-      if (limited('g' + ip(req), 20, 60000)) return json(res, 429, { error: 'Too many attempts. Wait a minute.' });
-      if (!c.googleEnabled || !c.googleClientId) return json(res, 400, { error: 'Google sign-in is not set up yet.' });
-      const { credential } = await readBody(req);
+    case 'GET /api/auth/google': {
+      if (limited('g' + ip(req), 20, 60000)) return redirect(res, '/?signin=failed');
+      if (!store.googleReady) return redirect(res, '/?signin=setup');
+      const https = secure(req) || url.searchParams.get('proto') === 'https';
+      const { url: to, flow } = google.begin(c.googleClientId, `${https ? 'https' : 'http'}://${req.headers.host}`);
+      setCookie(req, res, 'koyun_o', store.sign({ ...flow, exp: Date.now() + 10 * 60000 }), 600);
+      return redirect(res, to);
+    }
+    case `GET ${CALLBACK}`: {
+      const flow = store.verify(cookies(req).koyun_o);
+      setCookie(req, res, 'koyun_o', '', 0);
       let t;
       try {
-        ({ payload: t } = await jwtVerify(String(credential || ''), googleKeys, { audience: c.googleClientId, issuer: ['https://accounts.google.com', 'accounts.google.com'] }));
-      } catch { return json(res, 401, { error: 'Google could not confirm that sign-in.' }); }
+        if (!store.googleReady) throw new GoogleError('setup');
+        t = await google.finish(url.searchParams, flow, c.googleClientId, store.googleSecret);
+      } catch (e) {
+        if (!(e instanceof GoogleError)) throw e;
+        if (e.code !== 'cancelled') console.warn('Google sign-in:', e.message);
+        return redirect(res, '/?signin=' + e.code);
+      }
       const u = {
         sub: t.sub, name: str(t.given_name || t.name, 18) || 'Driver', email: t.email_verified ? String(t.email).toLowerCase() : '',
         picture: /^https:\/\/[\w.-]+\.googleusercontent\.com\//.test(t.picture || '') ? t.picture : '', exp: Date.now() + 30 * 864e5,
       };
       store.touchUser(u.sub, { name: u.name });
       setCookie(req, res, 'koyun_s', store.sign(u), 30 * 86400);
-      return json(res, 200, { ok: true });
+      return redirect(res, '/?signin=ok');
     }
     case 'POST /api/auth/logout':
       setCookie(req, res, 'koyun_s', '', 0);
@@ -139,8 +152,12 @@ async function api(req, res, url) {
   if (!url.pathname.startsWith('/api/admin/')) return json(res, 404, { error: 'Not found' });
   if (!isAdmin(req)) return json(res, 401, { error: 'Sign in as admin first.' });
   switch (`${M} ${url.pathname}`) {
-    case 'GET /api/admin/config': return json(res, 200, c);
-    case 'PUT /api/admin/config': return json(res, 200, store.setConfig(await readBody(req)));
+    case 'GET /api/admin/config': return json(res, 200, { ...c, googleSecretSaved: !!store.googleSecret });
+    case 'PUT /api/admin/config': {
+      const b = await readBody(req);
+      if (b.googleEnabled && !(b.googleClientId && (b.googleClientSecret || store.googleSecret))) return json(res, 400, { error: 'Google sign-in needs both a client ID and a client secret.' });
+      return json(res, 200, { ...store.setConfig(b), googleSecretSaved: !!store.googleSecret });
+    }
     case 'GET /api/admin/status':
       return json(res, 200, {
         online: wss.clients.size, users: Object.keys(store.data.users).length, uptime: Math.round(process.uptime()),
@@ -172,8 +189,8 @@ const TYPES = {
 };
 const ZIP = new Set(['.html', '.js', '.css', '.json', '.svg', '.glb', '.hdr', '.webmanifest']);
 const HEADERS = {
-  'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Cross-Origin-Opener-Policy': 'same-origin-allow-popups', 'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' ws: wss: blob: data: https://accounts.google.com/gsi/; img-src 'self' data: blob: https://*.googleusercontent.com; worker-src 'self' blob:; font-src 'self' data:; base-uri 'none'; object-src 'none'",
+  'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Cross-Origin-Opener-Policy': 'same-origin', 'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src 'none'; connect-src 'self' ws: wss: blob: data:; img-src 'self' data: blob: https://*.googleusercontent.com; worker-src 'self' blob:; font-src 'self' data:; base-uri 'none'; object-src 'none'",
 };
 const dist = path.join(root, 'dist'), cache = new Map();
 const pageFor = p => (p === '/' || /^\/r\/\w+$/.test(p) ? '/index.html' : p === '/admin' ? '/admin.html' : null);

@@ -31,10 +31,10 @@ Settings, best times and player records live in the `koyun_data` volume.
 ## Set up Google sign-in
 
 1. Open `/admin` and sign in with the admin password.
-2. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an OAuth client ID of type **Web application** and add your public address (for example `https://koyun.example.com`) under **Authorised JavaScript origins**.
-3. Paste the client ID into the admin page, turn sign-in on, and list your own address under **Admin Google accounts** so you can use Google to open `/admin` later.
+2. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an OAuth client ID of type **Web application** and add `https://YOUR-ADDRESS/api/auth/google/callback` under **Authorised redirect URIs**. The admin page shows the exact address to copy.
+3. Paste the client ID and client secret into the admin page, turn sign-in on, and list your own address under **Admin Google accounts** so you can use Google to open `/admin` later.
 
-No client secret is needed. The admin page also controls guests, room size, laps, sky, AI skill, load difficulty and the menu announcement, and it can close rooms.
+The client secret is stored in the `koyun_data` volume and is never sent back to a browser. The admin page also controls guests, room size, laps, sky, AI skill, load difficulty and the menu announcement, and it can close rooms.
 
 Forgot the admin password? Stop the container, remove the `admin` entry from `/data/koyun.json`, and start it again.
 

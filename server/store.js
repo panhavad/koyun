@@ -51,11 +51,15 @@ export class Store {
       config: cleanConfig(d.config || {}),
       scores: d.scores || {},
       users: d.users || {},
+      googleSecret: d.googleSecret || '',
     };
     this.save(true);
   }
 
   get config() { return this.data.config; }
+  /** Kept outside config so no config response can ever include it. */
+  get googleSecret() { return this.data.googleSecret; }
+  get googleReady() { const c = this.config; return !!(c.googleEnabled && c.googleClientId && this.googleSecret); }
 
   save(now = false) {
     clearTimeout(this.timer);
@@ -67,7 +71,10 @@ export class Store {
     if (now) write(); else this.timer = setTimeout(write, 400);
   }
 
+  /** A blank secret means "keep the saved one". */
   setConfig(patch) {
+    const secret = str(patch.googleClientSecret, 200);
+    if (secret) this.data.googleSecret = secret;
     this.data.config = cleanConfig(patch, this.data.config);
     this.save(true);
     return this.config;

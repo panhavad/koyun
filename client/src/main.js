@@ -23,7 +23,7 @@ class App {
     [this.cfg, this.map] = await Promise.all([fetch('/api/config').then(r => r.json()), fetch('/assets/map.json').then(r => r.json())]); await fonts; if (!this.map.tracks.some(t => t.id === this.set.track)) this.set.track = 'riverside';
     this.engine = new Engine($('#gl')); this.quality(); const gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); this.models = new Models(); this.people = new People(); this.ui.boot(0.18, 'Fuelling tractors'); await Promise.all([this.models.init(gl), this.people.init(gl)]); this.ui.boot(0.34, 'Laying the streets'); this.world = new World(this.engine, this.map, this.models);
     this.game = new Game({ engine: this.engine, world: this.world, models: this.models, people: this.people, audio: this.audio, input: this.input, net: this.net, ui: this.ui }); await this.stage(p => this.ui.boot(0.34 + p * 0.5)); await Promise.all(pending); this.ui.boot(0.92, 'Warming the engine'); this.engine.render(0.016);
-    this.bind(); this.ui.menu(); this.ui.show('menu'); this.ui.booted(); this.clock = performance.now(); this.engine.renderer.setAnimationLoop(t => { try { this.frame(t); } catch (e) { this.engine.renderer.setAnimationLoop(null); console.error(e); this.ui.note('The game hit an error. Refresh to continue.'); } }); const m = location.pathname.match(/^\/r\/(\w+)/); if (m) { history.replaceState(null, '', '/'); this.join(m[1]); } if (q.has('solo')) this.solo();
+    this.bind(); this.ui.menu(); this.ui.show('menu'); this.ui.booted(); this.clock = performance.now(); this.engine.renderer.setAnimationLoop(t => { try { this.frame(t); } catch (e) { this.engine.renderer.setAnimationLoop(null); console.error(e); this.ui.note('The game hit an error. Refresh to continue.'); } }); const m = location.pathname.match(/^\/r\/(\w+)/); if (m) { history.replaceState(null, '', '/'); this.join(m[1]); } if (q.has('signin')) { history.replaceState(null, '', '/'); const n = this.signedIn(q.get('signin')); if (n) this.ui.note(n); } if (q.has('solo')) this.solo();
   }
 
   bind() {
@@ -69,10 +69,8 @@ class App {
     const dt = Math.min(0.1, (t - this.clock) / 1000); this.clock = t; if (this.busy || dt <= 0) return; if (!this.paused) this.game.update(dt); this.engine.render(this.paused ? 0 : dt); this.engine.tune(dt); if (this.phase === 'race' && !this.game.cfg.online && !this.soloEnd && this.game.mine && this.game.mine.def.eid in this.game.fin) { this.soloEnd = true; setTimeout(() => this.phase === 'race' && this.soloResults(), 3400); }
   }
 
-  google(el) {
-    if (!el) return; const draw = () => { google.accounts.id.initialize({ client_id: this.cfg.google, ux_mode: 'popup', callback: async ({ credential }) => { const r = await fetch('/api/auth/google', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) }); if (!r.ok) return this.ui.note((await r.json()).error); this.cfg = await fetch('/api/config').then(x => x.json()); if (this.phase === 'menu') { this.net.leave(); this.ui.menu(); } this.ui.note(`Welcome, ${this.cfg.user.name}.`); } }); google.accounts.id.renderButton(el, { theme: 'filled_blue', size: 'large', shape: 'rectangular', text: 'signin_with', locale: 'en' }); }; if (window.google?.accounts) return draw();
-    if (!this.gsi) { this.gsi = document.createElement('script'); this.gsi.src = 'https://accounts.google.com/gsi/client'; this.gsi.async = true; document.head.append(this.gsi); } this.gsi.addEventListener('load', () => el.isConnected && draw(), { once: true });
-  }
+  signIn() { location.href = '/api/auth/google?proto=' + location.protocol.slice(0, -1); }
+  signedIn(r) { const u = this.cfg.user; return { ok: u && `Welcome, ${u.name}.`, cancelled: 'Google sign-in was cancelled.', expired: 'That sign-in took too long. Try again.', setup: 'Google sign-in is not set up correctly. Check the client ID, client secret and redirect address in the admin page.', failed: 'Google sign-in did not work. Try again.' }[r]; }
   async logout() { await fetch('/api/auth/logout', { method: 'POST' }); this.cfg = await fetch('/api/config').then(r => r.json()); this.net.leave(); this.home(true); }
 }
 const title = (p, n) => (p === 1 ? 'You won.' : p === n && n > 2 ? 'Last across the line.' : `You finished ${p}${['th', 'st', 'nd', 'rd'][p] || 'th'} of ${n}.`);

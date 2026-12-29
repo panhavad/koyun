@@ -55,6 +55,8 @@ npm test
 | `server/` | Static files, sign-in, admin, rooms and message relay. It runs no physics |
 | `tools/` | Offline asset pipeline (`map.mjs`, `assets.mjs`, `models.mjs`) and browser checks |
 
+If a change affects rendering, run `node tools/smooth.mjs medium 30` before and after it. It races for 30 seconds and reports frame pacing, late frames and mid-race shader compiles. Results vary with machine load, so alternate old and new runs.
+
 Because each player's browser simulates its own tractor, the server only checks that finish times are possible. That suits playing with friends. It would not stop a determined cheat.
 
 ## Credits

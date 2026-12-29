@@ -45,7 +45,7 @@ export class UI {
 
   role(r) { this.el.hud.classList.toggle('rider', r === 'rider'); this.el.touch.classList.toggle('rider', r === 'rider'); const e = this.ids['h-role'], T = this.app.input.usingTouch; e.textContent = r === 'rider' ? (T ? 'Push the stick away from the lean. Hold to brace for bumps.' : 'WASD: lean against the tilt. Space: brace for bumps.') : T ? '' : 'WASD or arrows to drive. Shift: boost. Space: brake. R: reset. C: view.'; e.style.opacity = 1; clearTimeout(this.t.r); this.t.r = setTimeout(() => (e.style.opacity = 0), 9000); }
 
-  startHud(g) { this.show('hud'); this.ids['h-load'].hidden = !g.haul; this.role(g.role); this.ids['h-toast'].classList.remove('on'); this.ids['h-count'].replaceChildren(); this.ids['h-warn'].textContent = ''; this.mapBase = null; this.ho = ''; }
+  startHud(g) { this.show('hud'); this.ids['h-load'].hidden = !g.haul; this.role(g.role); this.ids['h-toast'].classList.remove('on'); this.ids['h-count'].replaceChildren(); this.ids['h-warn'].textContent = ''; this.mapBase = null; this.dialR = 0; this.ho = ''; }
   count(n) { const e = this.ids['h-count']; e.replaceChildren(n === 'finish' ? h('span', {}, 'Finish') : n === 0 ? h('span', { lang: 'km' }, 'ទៅ!') : h('span', {}, String(n))); }
   toast(m) { const e = this.ids['h-toast']; e.textContent = m; e.classList.add('on'); clearTimeout(this.t.t); this.t.t = setTimeout(() => e.classList.remove('on'), 1500); }
   waiting(m) { this.ids['h-warn'].textContent = m; }
@@ -53,8 +53,8 @@ export class UI {
   hud(s) {
     const I = this.ids, T = (id, v) => { if (I[id].textContent !== v) I[id].textContent = v; }; T('h-pos', String(s.place)); T('h-of', '/' + s.of); T('h-lap', s.laps > 1 ? `Lap ${s.lap}/${s.laps}` : `${Math.round(s.frac * 100)}%`); T('h-time', fmt(s.ms)); T('h-kmh', String(Math.round(s.kmh))); I['h-needle'].style.transform = `rotate(${-118 + clamp(s.kmh / 80, 0, 1) * 236}deg)`; I['h-boost'].style.strokeDasharray = `${s.boost * 100} 200`; I['h-boost'].style.stroke = s.boosting ? '#ff7a45' : ''; if (s.ms > 0) T('h-warn', s.wrong ? 'Wrong way' : s.stuck ? 'Stuck? Reset to the road' : '');
     const k = s.order.map(e => e.def.eid).join(); if (k !== this.ho) { this.ho = k; I['h-list'].replaceChildren(...s.order.map((e, i) => h('li', { class: e === s.mine ? 'me' : null }, h('i', {}, String(i + 1)), dot(e.def.look.c), e.def.name || 'You'))); }
-    if (s.haul) { const m = Math.hypot(s.lx, s.lz), R = I['h-load'].firstElementChild.clientWidth / 2 / 0.46; I['h-tilt'].style.transform = `translate(${-s.lx * R}px,${-s.lz * R}px)`; I['h-tilt'].style.background = m > 0.3 ? '#ff6a3c' : m > 0.16 ? '#f0bd3a' : '#fff'; const L = I['h-lean']; L.hidden = s.role !== 'rider'; if (s.lean && s.role === 'rider') { L.style.transform = `translate(${-s.lean.x * R * 0.3}px,${-s.lean.z * R * 0.3}px)`; L.style.borderColor = s.lean.hold ? '#63c58a' : ''; } T('h-cargo', `${s.count}/${CARGO} cargo`); }
-    this.minimap(s);
+    if (s.haul) { const m = Math.hypot(s.lx, s.lz), R = (this.dialR ||= I['h-load'].firstElementChild.clientWidth / 2 / 0.46); I['h-tilt'].style.transform = `translate(${-s.lx * R}px,${-s.lz * R}px)`; I['h-tilt'].style.background = m > 0.3 ? '#ff6a3c' : m > 0.16 ? '#f0bd3a' : '#fff'; const L = I['h-lean']; L.hidden = s.role !== 'rider'; if (s.lean && s.role === 'rider') { L.style.transform = `translate(${-s.lean.x * R * 0.3}px,${-s.lean.z * R * 0.3}px)`; L.style.borderColor = s.lean.hold ? '#63c58a' : ''; } T('h-cargo', `${s.count}/${CARGO} cargo`); }
+    if ((this.mt = (this.mt || 0) + 1) % 3 === 0 || !this.mapBase) this.minimap(s);
   }
 
   minimap(s) {

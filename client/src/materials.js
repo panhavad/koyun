@@ -97,10 +97,15 @@ export function paintMaterial(color = 0xffffff) {
 }
 
 export function leafMaterial(url, wind = 0.012) {
-  const m = new THREE.MeshStandardMaterial({ map: tex(url, true, false), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.82, metalness: 0, color: 0xc4cba6, envMapIntensity: 0.7 }); m.alphaToCoverage = false; m.shadowSide = THREE.DoubleSide; return patch(m, ['leaf'], { wind });
+  const m = new THREE.MeshStandardMaterial({ map: tex(url, true, false), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.82, metalness: 0, color: 0xc4cba6, envMapIntensity: 0.7 }); m.alphaToCoverage = true; m.shadowSide = THREE.DoubleSide; return patch(m, ['leaf'], { wind });
 }
 
 export const std = (o, use = ['dusty']) => patch(new THREE.MeshStandardMaterial(o), use);
+
+/** three.js re-derives a program whenever one material alternates between instanced, skinned and plain meshes. These keep them apart. */
+const depth = () => new THREE.MeshDepthMaterial();
+export const DEPTH = { instanced: depth(), skinned: depth() };
+export function split(mesh) { if (!mesh.material.alphaTest) mesh.customDepthMaterial = mesh.isInstancedMesh ? DEPTH.instanced : DEPTH.skinned; return mesh; }
 
 /** Growable merged geometry. All positions in metres; `uvs` in metres are scaled by the material's tile size. */
 export class Geo {
@@ -124,14 +129,14 @@ export class Geo {
   }
   /** Surface of revolution around Y: prof = [[r, y], ...] bottom to top. */
   lathe(cx, cy, cz, prof, seg = 12, sq = 0) {
-    let v = 0; const base = this.p.length / 3, ring = seg + 1;
+    seg = Math.max(Math.min(seg, 5), Math.round(seg * Geo.round)); let v = 0; const base = this.p.length / 3, ring = seg + 1;
     prof.forEach(([r, y], j) => { const a = prof[Math.max(0, j - 1)], b = prof[Math.min(prof.length - 1, j + 1)]; let nr = b[1] - a[1], ny = -(b[0] - a[0]); const l = Math.hypot(nr, ny) || 1; nr /= l; ny /= l; if (j) v += Math.hypot(r - prof[j - 1][0], y - prof[j - 1][1]); for (let i = 0; i <= seg; i++) { const t = i / seg * 6.28318531 + (sq ? Math.PI / seg : 0), x = Math.cos(t), z = Math.sin(t); this.vert(cx + x * r, cy + y, cz + z * r, x * nr, ny, z * nr, i / seg * 6.283 * Math.max(0.15, prof[0][0]), v); } });
-    for (let j = 0; j < prof.length - 1; j++) for (let i = 0; i < seg; i++) { const a = base + j * ring + i, b = a + ring; this.i.push(a, b, a + 1, b, b + 1, a + 1); } return this;
+    for (let j = 0; j < prof.length - 1; j++) { const [r0, y0] = prof[j], [r1, y1] = prof[j + 1]; if (Math.abs(r0 - r1) + Math.abs(y0 - y1) < 1e-6) continue; for (let i = 0; i < seg; i++) { const a = base + j * ring + i, b = a + ring; if (r0 > 1e-6) this.i.push(a, b, a + 1); if (r1 > 1e-6) this.i.push(b, b + 1, a + 1); } } return this;
   }
-  tube(a, b, r, seg = 8, r2 = r) {
-    const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A), L = d.length(); if (L < 1e-5) return this; const m = new THREE.Matrix4().compose(A, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()), new THREE.Vector3(1, 1, 1)), old = this.m; this.m = old ? old.clone().multiply(m) : m; this.lathe(0, 0, 0, [[0, 0], [r, 0], [r, 0], [r2, L], [r2, L], [0, L]], seg); this.m = old; return this;
+  tube(a, b, r, seg = 8, r2 = r, open = false) {
+    const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A), L = d.length(); if (L < 1e-5) return this; const m = new THREE.Matrix4().compose(A, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()), new THREE.Vector3(1, 1, 1)), old = this.m; this.m = old ? old.clone().multiply(m) : m; this.lathe(0, 0, 0, open ? [[r, 0], [r2, L]] : [[0, 0], [r, 0], [r, 0], [r2, L], [r2, L], [0, L]], seg); this.m = old; return this;
   }
-  path(pts, r, seg = 8) { for (let i = 1; i < pts.length; i++) { this.tube(pts[i - 1], pts[i], r, seg); if (i < pts.length - 1) this.ball(pts[i], r, seg); } return this; }
+  path(pts, r, seg = 8) { for (let i = 1; i < pts.length; i++) { this.tube(pts[i - 1], pts[i], r, seg); if (i < pts.length - 1 && r > 0.012) this.ball(pts[i], r, Math.min(seg, 6)); } return this; }
   ball(c, r, seg = 8, sy = 1) { const n = Math.max(4, seg >> 1); return this.lathe(c[0], c[1], c[2], Array.from({ length: n + 1 }, (_, i) => { const t = -Math.PI / 2 + Math.PI * i / n; return [Math.cos(t) * r, Math.sin(t) * r * sy]; }), seg); }
   add(geo, m) { const P = geo.attributes.position, N = geo.attributes.normal, V = geo.attributes.uv, b = this.p.length / 3, o = this.m; this.m = o && m ? o.clone().multiply(m) : m || o; for (let i = 0; i < P.count; i++) this.vert(P.getX(i), P.getY(i), P.getZ(i), N.getX(i), N.getY(i), N.getZ(i), V ? V.getX(i) : 0, V ? V.getY(i) : 0); if (geo.index) for (const i of geo.index.array) this.i.push(b + i); else for (let i = 0; i < P.count; i++) this.i.push(b + i); this.m = o; return this; }
   build(scale = 1, name = 'aM') {
@@ -140,6 +145,7 @@ export class Geo {
   }
 }
 Geo.tmp = new THREE.Color();
+Geo.round = 1;
 
 // vertex colours are stored gamma-ish (sqrt) in 8 bits to avoid banding in dark tones
 THREE.ShaderChunk.color_vertex = THREE.ShaderChunk.color_vertex.replace(/vColor\.rgb \*= color;|vColor \*= vec4\( color, 1\.0 \);|vColor \*= color;/g, m => (m.includes('rgb') ? 'vColor.rgb *= color*color;' : m.includes('vec4') ? 'vColor *= vec4( color*color, 1.0 );' : 'vColor *= color;'));

@@ -18,7 +18,7 @@ class Particles {
 }
 
 export class Game {
-  constructor(ctx) { Object.assign(this, ctx); this.scene = this.engine.scene; this.fx = new Particles(this.scene, 260); this.ents = []; this.debris = []; this.cam = { p: new THREE.Vector3(), t: new THREE.Vector3(), yaw: 0, mode: 0, shake: 0, fov: 58 }; this.time = 0; this.state = 'idle'; this.hat = new THREE.Mesh(this.world.kit.hat, this.models.paint); this.hat.castShadow = true; }
+  constructor(ctx) { Object.assign(this, ctx); this.scene = this.engine.scene; this.fx = new Particles(this.scene, 260); this.ents = []; this.debris = []; this.cam = { p: new THREE.Vector3(), t: new THREE.Vector3(), yaw: 0, mode: 0, shake: 0, fov: 58 }; this.time = 0; this.state = 'idle'; this.hat = () => this.models.part(this.world.kit.hat, this.models.paint); }
 
   async load(cfg, progress) {
     this.clear(); this.cfg = cfg; const def = this.world.map.tracks.find(t => t.id === cfg.settings.track); await this.engine.setSky(cfg.settings.sky); const T = (this.track = await this.world.build(def, progress)); T.populate(cfg.seed); this.world.dress(T);
@@ -28,20 +28,31 @@ export class Game {
 
   addEntity(def, i) {
     const t = new Tractor(this.track, this.cfg.settings.mode, this.cfg.cargo); t.grid(i); this.track.locate(t.x, t.z, t.loc.i, t.loc); const ax = t.axle(); t.aloc = this.track.locate(ax.x, ax.z, t.loc.i, {}); const m = this.models.tractor(def.look.c, this.haul), e = { def, t, m, i, riders: [], autos: [], acc: 0, spin: 0, spin2: 0, prev: 0 }; this.scene.add(m.root);
-    e.driver = this.people.spawn(def.look.a, [0, 1, 3].includes(def.look.a) ? this.hat : null); m.deck.add(e.driver.root); e.own = def.owner === this.cfg.me; e.bot = new Bot(t, clamp(this.cfg.botSkill + (((i * 37) % 7) - 3) * 0.018, 0.55, 1.05), this.cfg.seed + i * 17); this.staff(e); this.ents.push(e); return e;
+    e.lo = this.engine.q.detail < 1 && def.driver !== this.cfg.me && !def.riders.includes(this.cfg.me); e.driver = this.people.spawn(def.look.a, [0, 1, 3].includes(def.look.a) ? this.hat : null, e.lo); m.deck.add(e.driver.root); e.own = def.owner === this.cfg.me; e.bot = new Bot(t, clamp(this.cfg.botSkill + (((i * 37) % 7) - 3) * 0.018, 0.55, 1.05), this.cfg.seed + i * 17); this.staff(e); this.collect(e); this.ents.push(e); return e;
   }
 
   /** (Re)builds riders after the crew changes. Haul tractors without human riders get an AI helper. */
   staff(e) {
-    for (const r of e.riders) r.root.removeFromParent(); e.riders = []; e.autos = []; if (!this.haul) { if (e.i % 2 === 0 && this.engine.q.detail > 0.5) { const p = this.people.spawn(e.def.look.a + 2, null); p.pass = true; e.m.deck.add(p.root); e.riders = [p]; } return; }
-    const n = Math.max(1, e.def.riders.length); for (let k = 0; k < n; k++) { const p = this.people.spawn(e.def.look.a + 1 + k, k % 2 ? this.hat : null); e.m.deck.add(p.root); e.riders.push(p); } if (!e.def.riders.length) e.autos = [new AutoRider(e.def.driver ? 0.74 : 0.62 + this.cfg.botSkill * 0.2, this.cfg.seed + e.i)]; e.t.riders = [];
+    for (const r of e.riders) r.root.removeFromParent(); e.riders = []; e.autos = []; if (!this.haul) { if (e.i % 2 === 0 && this.engine.q.detail > 0.5) { const p = this.people.spawn(e.def.look.a + 2, null, e.lo); p.pass = true; e.m.deck.add(p.root); e.riders = [p]; } return; }
+    const n = Math.max(1, e.def.riders.length); for (let k = 0; k < n; k++) { const p = this.people.spawn(e.def.look.a + 1 + k, k % 2 ? this.hat : null, e.lo); e.m.deck.add(p.root); e.riders.push(p); } if (!e.def.riders.length) e.autos = [new AutoRider(e.def.driver ? 0.74 : 0.62 + this.cfg.botSkill * 0.2, this.cfg.seed + e.i)]; e.t.riders = [];
+  }
+
+  collect(e) { const l = []; (e.m?.root || e.o).traverse(o => o.userData.pool !== undefined && l.push(o)); e.parts = l; }
+
+  /** Copies every visible placeholder into its shared instanced mesh. */
+  sync() {
+    const P = this.models.pools || []; for (const p of P) { p.count = 0; if (!p.parent) { this.scene.add(p); p.updateMatrixWorld(true); } }
+    const put = l => { for (const o of l) { if (!o.visible || !o.parent.visible) continue; const p = P[o.userData.pool]; if (p.count < 160) p.setMatrixAt(p.count++, o.matrixWorld); } };
+    for (const e of this.ents) if (e.m.root.visible) put(e.parts);
+    for (const d of this.debris) { d.o.updateMatrixWorld(true); put(d.parts); }
+    for (const p of P) { p.visible = p.count > 0; p.instanceMatrix.needsUpdate = true; }
   }
 
   begin(at) { this.at = at; this.state = 'race'; this.net.buf.clear(); }
 
-  owners(list) { for (const d of list) { const e = this.ents[d.eid]; if (!e) continue; const crew = e.def.riders.join() !== d.riders.join(); e.def = { ...e.def, ...d }; const own = d.owner === this.cfg.me; if (own && !e.own) { e.t.lastS = e.t.loc.s; e.t.stuck = 0; } e.own = own; if (crew) this.staff(e); } const m = this.mine; if (m) this.role = m.def.driver === this.cfg.me ? 'driver' : 'rider'; this.ui.role?.(this.role); }
+  owners(list) { for (const d of list) { const e = this.ents[d.eid]; if (!e) continue; const crew = e.def.riders.join() !== d.riders.join(); e.def = { ...e.def, ...d }; const own = d.owner === this.cfg.me; if (own && !e.own) { e.t.lastS = e.t.loc.s; e.t.stuck = 0; } e.own = own; if (crew) { this.staff(e); this.collect(e); } } const m = this.mine; if (m) this.role = m.def.driver === this.cfg.me ? 'driver' : 'rider'; this.ui.role?.(this.role); }
 
-  clear() { for (const e of this.ents) { e.m.root.removeFromParent(); e.m.mat.dispose(); } this.ents = []; for (const d of this.debris) d.o.removeFromParent(); this.debris = []; this.fx.clear(); this.audio.ctx && this.audio.stopEngines(); this.state = 'idle'; this.mine = null; }
+  clear() { for (const e of this.ents) { e.m.root.removeFromParent(); e.m.mat.dispose(); } this.ents = []; for (const d of this.debris) d.o.removeFromParent(); this.debris = []; for (const p of this.models.pools || []) p.count = 0; this.fx.clear(); this.audio.ctx && this.audio.stopEngines(); this.state = 'idle'; this.mine = null; }
 
   progress(e) { return e.def.eid in this.fin ? 1e7 - this.fin[e.def.eid].total : e.t.dist; }
   order() { return [...this.ents].sort((a, b) => this.progress(b) - this.progress(a)); }
@@ -72,29 +83,30 @@ export class Game {
   honk() { if (this.state !== 'race' || this.mine.horn > 0) return; this.mine.horn = 0.5; this.audio.horn(); }
 
   drop(e, d) {
-    const it = e.m.items[d.i]; if (!it) return; it.updateWorldMatrix(true, true); const o = it.clone(); it.visible = false; it.matrixWorld.decompose(o.position, o.quaternion, o.scale); this.scene.add(o); const s = Math.sin(e.t.tt), c = Math.cos(e.t.tt), v = e.t.v * 0.75; this.debris.push({ o, life: 16, v: new THREE.Vector3(s * v + c * d.x * 2.6, 1.6, c * v - s * d.x * 2.6), w: new THREE.Vector3(d.z * 4 + 1, 1.5, -d.x * 4), r: 0.26 }); if (this.debris.length > 24) this.debris.shift().o.removeFromParent();
+    const it = e.m.items[d.i]; if (!it) return; it.updateWorldMatrix(true, true); const o = it.clone(); it.visible = false; it.matrixWorld.decompose(o.position, o.quaternion, o.scale); this.scene.add(o); const s = Math.sin(e.t.tt), c = Math.cos(e.t.tt), v = e.t.v * 0.75; this.debris.push({ o, life: 16, v: new THREE.Vector3(s * v + c * d.x * 2.6, 1.6, c * v - s * d.x * 2.6), w: new THREE.Vector3(d.z * 4 + 1, 1.5, -d.x * 4), r: 0.26 }); this.collect(this.debris.at(-1)); if (this.debris.length > 24) this.debris.shift().o.removeFromParent();
     if (e === this.mine) { this.audio.drop(); this.ui.toast('Cargo lost! +4 s'); navigator.vibrate?.(120); }
   }
 
   pose(dt) {
+    this.tick = (this.tick || 0) + 1;
     const T = this.time, cam = this.engine.camera.position; for (const e of this.ents) {
       const { t, m } = e, y0 = 0.03, h = t.hitch(), far = Math.hypot(t.x - cam.x, t.z - cam.z); e.acc = damp(e.acc, dt ? (t.v - e.prev) / dt : 0, 6, dt); e.prev = t.v; e.horn = Math.max(0, (e.horn || 0) - dt); const rpm = (e.rpm = damp(e.rpm ?? 0.15, clamp(0.16 + Math.abs(t.v) / 17 + (t.input.gas ? 0.14 : 0) + (t.boosting ? 0.16 : 0), 0, 1.25), 5, dt));
       m.head.position.set(t.x, y0 + t.y, t.z); m.head.rotation.set(-t.pitch, t.th, t.roll, 'YXZ'); m.trailer.position.set(h.x, y0 + lerp(t.y, t.ty ?? 0, 0.15), h.z); m.trailer.rotation.set(-t.tp, t.tt, t.tr, 'YXZ'); m.body.position.y = Math.sin(T * (52 + rpm * 60)) * 0.0022 * (1.4 - rpm * 0.6); m.body.rotation.z = Math.sin(T * (47 + rpm * 55)) * 0.0022;
       e.spin += t.v / 0.5 * dt; e.spin2 += t.v / 0.37 * dt; const df = t.yaw * 0.54 / 0.5 * dt; e.dif = (e.dif || 0) + df; m.wh[0].rotation.x = e.spin - e.dif; m.wh[1].rotation.x = e.spin + e.dif; m.wt[0].rotation.x = m.wt[1].rotation.x = e.spin2; for (const l of m.tail) l.visible = !!t.input.brake;
       if (this.haul) { m.cargo.rotation.set(t.load.z * 0.62, 0, -t.load.x * 0.72); m.items.forEach((o, i) => { o.visible = !!((t.load.mask >> i) & 1); const s = o.userData.s || (o.userData.s = o.position.clone()), k = s.y * 0.55; o.position.x = s.x + t.load.x * k + Math.sin(T * 31 + i) * 0.003 * Math.min(1, Math.abs(t.v) / 8); o.position.z = s.z + t.load.z * k; }); }
-      m.root.visible = far < 260; const sh = far < 55; if (sh !== e.sh) { e.sh = sh; m.root.traverse(o => { if (o.isMesh) o.castShadow = sh || o.geometry.boundingSphere?.radius > 1; }); } if (far > 110) { m.root.updateMatrixWorld(true); continue; } m.root.updateMatrixWorld(true); const st = { phi: t.phi, roll: t.tr, acc: clamp(e.acc, -8, 8), lat: t.v * t.yaw }; e.driver.drive(m, st, dt, T); e.riders.forEach((r, i) => { if (r.pass) return r.sit(m, dt, st); const l = e.own ? t.riders[i] || { x: 0, z: 0 } : e === this.mine && e.def.riders[i] === this.cfg.me ? this.lean || { x: 0, z: 0 } : e.rl?.[i] || { x: 0, z: 0 }; r.brace(m, i, l, t.load, dt, T); });
+      m.root.visible = far < 260; const sh = far < 55; if (sh !== e.sh) { e.sh = sh; m.root.traverse(o => { if (o.isMesh && o.userData.casts !== false) { o.userData.casts ??= o.castShadow; o.castShadow = sh && o.userData.casts; } }); } m.root.updateMatrixWorld(true); if (far > 110 || (far > 32 && (this.tick + e.i) % 3 && e.posed)) continue; e.posed = true; const st = { phi: t.phi, roll: t.tr, acc: clamp(e.acc, -8, 8), lat: t.v * t.yaw }; e.driver.drive(m, st, dt, T); e.riders.forEach((r, i) => { if (r.pass) return r.sit(m, dt, st); const l = e.own ? t.riders[i] || { x: 0, z: 0 } : e === this.mine && e.def.riders[i] === this.cfg.me ? this.lean || { x: 0, z: 0 } : e.rl?.[i] || { x: 0, z: 0 }; r.brace(m, i, l, t.load, dt, T); }); e.driver.root.updateMatrixWorld(true); for (const r of e.riders) r.root.updateMatrixWorld(true);
     }
     const J = this.world.jars; if (J) { this.track.pickups.forEach((p, i) => { const on = p.taken <= 0; J.setMatrixAt(i, on ? M4(p.x, 0.62 + Math.sin(T * 2.2 + i) * 0.09, p.z, 0.16, T * 1.3 + i, 0, 1.25) : _m.makeScale(0, 0, 0)); }); J.instanceMatrix.needsUpdate = true; }
     const O = this.world.obst; this.track.obstacles.forEach((o, i) => { if (!o.hit) return; if (o.hit === 1) { o.hit = 2; o.wob = 1; this.audio.hit(4); } if (o.wob > 0.01) { o.wob *= Math.exp(-3 * dt); O.setMatrixAt(i, M4(o.x, 0.03, o.z, Math.sin(T * 17) * 0.22 * o.wob, i, Math.cos(T * 15) * 0.2 * o.wob)); O.instanceMatrix.needsUpdate = true; } else o.hit = 0; });
-    for (const d of this.debris) { d.life -= dt; const o = d.o; if (d.life < 0) { o.removeFromParent(); continue; } d.v.y -= 9.8 * dt; o.position.addScaledVector(d.v, dt); if (o.position.y < d.r * 0.6) { o.position.y = d.r * 0.6; if (d.v.y < -1.2) this.audio.bump(Math.min(0.3, -d.v.y * 0.05)); d.v.y *= -0.32; d.v.x *= 1 - 2.4 * dt; d.v.z *= 1 - 2.4 * dt; d.w.multiplyScalar(Math.exp(-2.4 * dt)); } o.rotateOnWorldAxis(_v.copy(d.w).normalize(), d.w.length() * dt); } this.debris = this.debris.filter(d => d.life > 0);
+    for (const d of this.debris) { d.life -= dt; const o = d.o; if (d.life < 0) { o.removeFromParent(); continue; } d.v.y -= 9.8 * dt; o.position.addScaledVector(d.v, dt); if (o.position.y < d.r * 0.6) { o.position.y = d.r * 0.6; if (d.v.y < -1.2) this.audio.bump(Math.min(0.3, -d.v.y * 0.05)); d.v.y *= -0.32; d.v.x *= 1 - 2.4 * dt; d.v.z *= 1 - 2.4 * dt; d.w.multiplyScalar(Math.exp(-2.4 * dt)); } o.rotateOnWorldAxis(_v.copy(d.w).normalize(), d.w.length() * dt); } this.debris = this.debris.filter(d => d.life > 0); this.sync();
   }
 
   camera(dt) {
-    const C = this.cam, cam = this.engine.camera, t = this.mine.t, touch = innerWidth < innerHeight; const rider = this.role === 'rider', md = C.mode % 3; let yaw, pos = _v, look = _w; C.shake = Math.max(0, C.shake - dt * 2.4) + Math.min(0.5, t.hitForce * 0.05); const jig = C.shake * 0.12 + Math.min(0.02, Math.abs(t.v) * 0.0009);
-    if (md === 1 && !rider) { const h = t.hitch(), s = Math.sin(t.tt), c = Math.cos(t.tt); pos.set(h.x - s * 1.5, 1.95 + t.y, h.z - c * 1.5); look.set(t.x + Math.sin(t.th) * 9, 1.05, t.z + Math.cos(t.th) * 9); C.p.copy(pos); C.t.lerp(look, this.camSnap ? 1 : 1 - Math.exp(-14 * dt)); }
+    const C = this.cam, cam = this.engine.camera, t = this.mine.t, touch = innerWidth < innerHeight; const rider = this.role === 'rider', md = C.mode % 3; let yaw, pos = _v, look = _w; C.shake = Math.max(0, C.shake - dt * 2.4) + Math.min(0.5, t.hitForce * 0.05); const jig = C.shake * 0.12;
+    if (md === 1 && !rider) { const h = t.hitch(), s = Math.sin(t.tt), c = Math.cos(t.tt); pos.set(h.x - s * 1.5, 1.95 + t.y, h.z - c * 1.5); look.set(t.x + Math.sin(t.th) * 9, 1.05, t.z + Math.cos(t.th) * 9); C.p.copy(pos); C.t.copy(look); }
     else {
       const base = rider ? t.tt : t.tt + wrapA(t.th - t.tt) * 0.4; if (this.camSnap) C.yaw = base; C.yaw += wrapA(base - C.yaw) * (1 - Math.exp(-(rider ? 6 : 4.4) * dt)); yaw = C.yaw + (md === 2 ? (rider ? 0.8 : 0.42) : rider ? 0.3 : 0); const s = Math.sin(yaw), c = Math.cos(yaw), ax = t.axle(rider ? TRAIL : 1.2), D = (rider ? 4.9 : md === 2 ? 9.4 : 8.2) * (touch ? 1.25 : 1) + t.v * 0.05, H = rider ? 3.35 : md === 2 ? 4.2 : 3.25;
-      pos.set(ax.x - s * D, H, ax.z - c * D); const l = this.track.locate(pos.x, pos.z, t.loc.i, (this.cl ??= {})), mx = l.limL + 0.4, mn = -l.limR - 0.4, e = l.lat > mx ? mx - l.lat : l.lat < mn ? mn - l.lat : 0; pos.x += Math.cos(l.th) * e; pos.z -= Math.sin(l.th) * e; if (rider) look.set(ax.x + s * 3.2, 1.15, ax.z + c * 3.2); else look.set(t.x + Math.sin(C.yaw) * 5, 1.0, t.z + Math.cos(C.yaw) * 5); const k = this.camSnap ? 1 : 1 - Math.exp(-11 * dt); C.p.lerp(pos, k); C.t.lerp(look, this.camSnap ? 1 : 1 - Math.exp(-13 * dt));
+      pos.set(ax.x - s * D, H, ax.z - c * D); const l = this.track.locate(pos.x, pos.z, t.loc.i, (this.cl ??= {})), mx = l.limL + 0.4, mn = -l.limR - 0.4, e = l.lat > mx ? mx - l.lat : l.lat < mn ? mn - l.lat : 0; const ke = this.camSnap ? 1 : 1 - Math.exp(-5 * dt); C.ex = (C.ex || 0) + (Math.cos(l.th) * e - (C.ex || 0)) * ke; C.ez = (C.ez || 0) + (-Math.sin(l.th) * e - (C.ez || 0)) * ke; pos.x += C.ex; pos.z += C.ez; if (rider) look.set(ax.x + s * 3.2, 1.15, ax.z + c * 3.2); else look.set(t.x + Math.sin(C.yaw) * 5, 1.0, t.z + Math.cos(C.yaw) * 5); C.p.copy(pos); C.t.copy(look);
     }
     this.camSnap = false; C.fov = damp(C.fov, (touch ? 70 : md === 1 ? 72 : 57) + t.v * 0.42 + (t.boosting ? 6 : 0), 3, dt); cam.fov = C.fov; cam.updateProjectionMatrix(); const T = this.time; cam.position.copy(C.p); cam.position.y += Math.sin(T * 43) * jig; cam.position.x += Math.sin(T * 37) * jig * 0.7; cam.up.copy(UP); cam.lookAt(C.t); cam.rotateZ(clamp(t.yaw * -0.035, -0.04, 0.04)); this.world.cull(cam.position);
   }

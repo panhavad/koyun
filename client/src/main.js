@@ -18,16 +18,16 @@ const store = { get: () => { try { return JSON.parse(localStorage.getItem('koyun
 class App {
   async boot() {
     const q = new URLSearchParams(location.search); this.audio = new Audio(); this.input = new Input(document); this.net = new Net(); this.ui = new UI(this); document.documentElement.classList.toggle('touch', this.input.usingTouch); this.auto = Engine.guess();
-    this.set = { mode: 'race', role: 'driver', track: 'riverside', laps: '1', quality: 'auto', sky: '', sound: true, music: true, tilt: false, name: '', look: { c: 0, a: 0 }, ...store.get() }; if (q.get('q') in QUALITY) this.set.quality = q.get('q'); this.audio.on = this.set.sound; this.audio.music = this.set.music;
+    this.set = { mode: 'race', role: 'driver', track: 'riverside', laps: '1', quality: 'auto', sky: '', sound: true, music: true, tilt: false, name: '', look: { c: 0, a: 0 }, ...store.get() }; const known = Object.keys(QUALITY); if (known.indexOf(this.set.autoTier) >= 0 && known.indexOf(this.set.autoTier) < known.indexOf(this.auto)) this.auto = this.set.autoTier; if (q.get('q') in QUALITY) this.set.quality = q.get('q'); this.audio.on = this.set.sound; this.audio.music = this.set.music;
     this.ui.boot(0.06, 'Loading Phnom Penh'); const fonts = Promise.all(['46px Moul', '600 26px "Barlow Condensed"', '700 26px "Barlow Condensed"', '500 17px "Barlow Condensed"'].map((f, i) => document.fonts.load(f, i ? 'A' : 'គោ'))).catch(() => {});
     [this.cfg, this.map] = await Promise.all([fetch('/api/config').then(r => r.json()), fetch('/assets/map.json').then(r => r.json())]); await fonts; if (!this.map.tracks.some(t => t.id === this.set.track)) this.set.track = 'riverside';
     this.engine = new Engine($('#gl')); this.quality(); const gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); this.models = new Models(); this.people = new People(); this.ui.boot(0.18, 'Fuelling tractors'); await Promise.all([this.models.init(gl), this.people.init(gl)]); this.ui.boot(0.34, 'Laying the streets'); this.world = new World(this.engine, this.map, this.models);
-    this.game = new Game({ engine: this.engine, world: this.world, models: this.models, people: this.people, audio: this.audio, input: this.input, net: this.net, ui: this.ui }); await this.stage(p => this.ui.boot(0.34 + p * 0.5)); await Promise.all(pending); this.ui.boot(0.92, 'Warming the engine'); this.engine.render(0.016);
+    this.game = new Game({ engine: this.engine, world: this.world, models: this.models, people: this.people, audio: this.audio, input: this.input, net: this.net, ui: this.ui }); await this.stage(p => this.ui.boot(0.34 + p * 0.5)); await Promise.all(pending); this.ui.boot(0.92, 'Warming the engine'); await new Promise(r => setTimeout(r, 30)); this.engine.warm();
     this.bind(); this.ui.menu(); this.ui.show('menu'); this.ui.booted(); this.clock = performance.now(); this.engine.renderer.setAnimationLoop(t => { try { this.frame(t); } catch (e) { this.engine.renderer.setAnimationLoop(null); console.error(e); this.ui.note('The game hit an error. Refresh to continue.'); } }); const m = location.pathname.match(/^\/r\/(\w+)/); if (m) { history.replaceState(null, '', '/'); this.join(m[1]); } if (q.has('signin')) { history.replaceState(null, '', '/'); const n = this.signedIn(q.get('signin')); if (n) this.ui.note(n); } if (q.has('solo')) this.solo();
   }
 
   bind() {
-    addEventListener('resize', () => this.engine.resize()); const wake = () => this.audio.start(); addEventListener('pointerdown', wake); addEventListener('keydown', wake, { once: true }); document.addEventListener('visibilitychange', () => { if (this.audio.ctx) document.hidden && !this.game.cfg?.online ? this.audio.ctx.suspend() : this.audio.ctx.resume(); });
+    addEventListener('resize', () => (this.engine.dirty = true)); const wake = () => this.audio.start(); addEventListener('pointerdown', wake); addEventListener('keydown', wake, { once: true }); document.addEventListener('visibilitychange', () => { if (this.audio.ctx) document.hidden && !this.game.cfg?.online ? this.audio.ctx.suspend() : this.audio.ctx.resume(); });
     Object.assign(this.input.on, { reset: () => this.game.reset(), camera: () => this.view(), horn: () => this.game.honk(), pause: () => this.pause(), mute: () => { this.save({ sound: !this.set.sound }); this.audio.setOn(this.set.sound); } }); $('#b-cam').onclick = () => this.view(); $('#b-pause').onclick = () => this.pause(); document.addEventListener('contextmenu', e => e.target.closest('#touch, #gl') && e.preventDefault());
     const N = this.net, on = (t, f) => N.addEventListener(t, e => f(e.detail)); on('room', r => { if (r.state === 'lobby') { if (this.phase !== 'lobby') this.toLobby(); this.ui.lobby(r, N.pid); } }); on('load', m => this.online(m)); on('go', m => { this.ui.waiting(''); this.game.begin(m.at); }); on('owners', m => this.game.owners(m.entities)); on('drop', m => { const e = this.game.ents[m.eid]; if (e && !e.own) this.game.drop(e, m); }); on('finish', m => { this.game.finish(m.f); const e = this.game.ents[m.f.eid]; if (e && e !== this.game.mine) this.ui.toast(`${e.def.name} finished`); }); on('results', m => this.table(m.table)); on('closed', m => { this.ui.note(m.reason); this.home(true); }); on('err', m => this.ui.note(m.msg)); on('offline', () => this.ui.note('Connection dropped. Reconnecting.')); on('online', () => this.ui.note('Back online.'));
   }
@@ -47,7 +47,7 @@ class App {
   }
 
   async online(m) { this.phase = 'race'; this.input.active = true; await this.enter({ ...m, me: this.net.pid, online: true }); this.ui.waiting('Waiting for the other tractors'); this.net.send({ t: 'loaded' }); }
-  async enter(cfg) { this.busy = true; this.game.leaveMenu(); this.ui.boot(0.1, 'Heading to the start line'); await new Promise(r => setTimeout(r, 30)); await this.game.load(cfg, p => this.ui.boot(0.1 + p * 0.85)); await Promise.all(pending); this.ui.startHud(this.game); this.ui.booted(); this.clock = performance.now(); this.busy = false; }
+  async enter(cfg) { this.busy = true; this.game.leaveMenu(); this.ui.boot(0.1, 'Heading to the start line'); await new Promise(r => setTimeout(r, 30)); await this.game.load(cfg, p => this.ui.boot(0.1 + p * 0.85)); await Promise.all(pending); this.ui.startHud(this.game); this.game.update(0.001); this.engine.render(0.001); this.engine.warm(); this.ui.booted(); this.clock = performance.now(); this.busy = false; }
 
   view() { this.game.cam.mode++; this.game.camSnap = true; }
   pause() { if (this.phase !== 'race' || $('#dlg').open) return; this.paused = !this.game.cfg.online; if (this.paused) { this.pausedAt = this.net.now(); this.audio.ctx?.suspend(); } this.ui.pause(this.game.cfg.online); }
@@ -65,9 +65,25 @@ class App {
   table(t) { if (this.phase !== 'race') return; this.phase = 'results'; this.input.active = false; const g = this.game, place = t.findIndex(f => f.eid === g.mine.def.eid) + 1; if ($('#dlg').open) $('#dlg').close(); this.ui.results(t.map(f => this.row(g.ents[f.eid], f)), { haul: g.haul, online: true, host: this.net.room?.host === this.net.pid, title: title(place, t.length) }); }
   soloResults() { const g = this.game, o = g.order(), rows = o.map(e => this.row(e, g.fin[e.def.eid] || { ms: null, total: null, lost: 0 })), me = g.fin[g.mine.def.eid], place = o.indexOf(g.mine) + 1, S = g.cfg.settings; this.phase = 'results'; this.input.active = false; rows.forEach((r, i) => { if (r.total == null) { const e = o[i], left = g.laps * g.track.length - e.t.dist; r.total = Math.round(g.net.now() - g.at + left / 13.5 * 1000); r.ms = r.total; r.lost = g.haul ? 12 - e.t.load.count : 0; r.total += r.lost * 4000; } }); rows.sort((a, b) => a.total - b.total); this.ui.results(rows, { haul: g.haul, title: title(rows.findIndex(r => r.me) + 1, rows.length) }); fetch('/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: S.mode, track: S.track, laps: S.laps, ms: me.ms, lost: me.lost, place, name: this.set.name || 'Guest' }) }).catch(() => {}); }
 
+  /** Motion uses a smoothed step (raw time is repaid gradually), so one late frame does not become a visible lurch. */
   frame(t) {
-    const dt = Math.min(0.1, (t - this.clock) / 1000); this.clock = t; if (this.busy || dt <= 0) return; if (!this.paused) this.game.update(dt); this.engine.render(this.paused ? 0 : dt); this.engine.tune(dt); if (this.phase === 'race' && !this.game.cfg.online && !this.soloEnd && this.game.mine && this.game.mine.def.eid in this.game.fin) { this.soloEnd = true; setTimeout(() => this.phase === 'race' && this.soloResults(), 3400); }
+    if (!this.engine.due(t)) return;
+    const raw = Math.min(0.1, (t - this.clock) / 1000);
+    this.clock = t;
+    if (this.busy || raw <= 0) return;
+    this.owed = Math.min(0.12, Math.max(-0.05, (this.owed || 0) + raw - (this.step ||= raw)));
+    this.step += (raw - this.step) * 0.12;
+    const dt = Math.max(0.001, Math.min(0.1, this.step + this.owed * 0.12));
+    this.owed -= dt - this.step;
+    if (!this.paused) this.game.update(dt);
+    this.engine.render(this.paused ? 0 : dt);
+    this.engine.tune(raw * 1000);
+    if (this.phase === 'race' && !this.game.cfg.online && !this.soloEnd && this.game.mine && this.game.mine.def.eid in this.game.fin) { this.soloEnd = true; setTimeout(() => this.phase === 'race' && this.soloResults(), 3400); }
+    if (this.phase === 'menu' && this.engine.half && this.set.quality === 'auto' && this.auto !== 'low') this.stepDown();
   }
+
+  /** Auto quality: if this device cannot hold 60 in the menu, use the next tier down and remember it. */
+  stepDown() { const o = Object.keys(QUALITY); this.auto = o[o.indexOf(this.auto) - 1]; this.save({ autoTier: this.auto }); this.quality(); this.engine.skyName = null; this.restage(); }
 
   signIn() { location.href = '/api/auth/google?proto=' + location.protocol.slice(0, -1); }
   signedIn(r) { const u = this.cfg.user; return { ok: u && `Welcome, ${u.name}.`, cancelled: 'Google sign-in was cancelled.', expired: 'That sign-in took too long. Try again.', setup: 'Google sign-in is not set up correctly. Check the client ID, client secret and redirect address in the admin page.', failed: 'Google sign-in did not work. Try again.' }[r]; }

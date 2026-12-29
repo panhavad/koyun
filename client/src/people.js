@@ -19,24 +19,47 @@ function ik(up, mid, end, target, pole) {
   turn(up, q0.setFromUnitVectors(v0.copy(b).sub(a).normalize(), v1.copy(e).sub(a).normalize())); chain(mid, end); wpos(mid, b); wpos(end, c); turn(mid, q0.setFromUnitVectors(v0.copy(c).sub(b).normalize(), v1.copy(t).sub(b).normalize())); chain(end);
 }
 
+/** Bakes gripping fingers into the mesh, then folds finger and face joints into the hand and head. Looks the same, costs a quarter. */
+function compact(scene) {
+  let m; scene.traverse(o => o.isSkinnedMesh && (m = o));
+  const sk = m.skeleton, g = m.geometry, finger = sk.bones.map(o => /Finger/.test(o.name)), n = g.attributes.position.count;
+  for (const o of sk.bones) { const f = /Finger[1-4](\d?)$/.exec(o.name); if (f) o.quaternion.multiply(q0.setFromAxisAngle(Z, f[1] ? -0.95 : -0.75)); }
+  scene.updateMatrixWorld(true);
+  const kept = sk.bones.filter(o => /Pelvis|Spine|Neck|Head$|Clavicle|arm$|Arm$|Hand$|Thigh|Calf|Foot/.test(o.name)), pos = new Float32Array(n * 3), si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  const to = sk.bones.map(o => { let x = o; while (x && !kept.includes(x)) x = x.parent; return Math.max(0, kept.indexOf(x)); }), idx = new Uint8Array(n * 4);
+  // skinning also undoes vertex quantisation, so skinned results go back through the inverse of an unbent joint
+  const hand = kept.find(o => /Hand$/.test(o.name)), back = m.matrixWorld.clone().invert().multiply(hand.matrixWorld).multiply(sk.boneInverses[sk.bones.indexOf(hand)]).invert();
+  for (let i = 0; i < n; i++) {
+    v0.fromBufferAttribute(g.attributes.position, i);
+    let grip = false; for (let k = 0; k < 4; k++) { const j = si.getComponent(i, k); if (finger[j] && sw.getComponent(i, k) > 0) grip = true; idx[i * 4 + k] = to[j]; }
+    if (grip) { m.applyBoneTransform(i, v0); v0.applyMatrix4(back); }
+    pos.set([v0.x, v0.y, v0.z], i * 3);
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('skinIndex', new THREE.BufferAttribute(idx, 4));
+  const inv = kept.map(o => sk.boneInverses[sk.bones.indexOf(o)]);
+  for (const o of sk.bones) if (!kept.includes(o)) o.removeFromParent();
+  m.bind(new THREE.Skeleton(kept, inv), m.bindMatrix);
+}
+
 export class People {
   async init(gltf, quality) {
     this.src = {}; await Promise.all(AVATARS.map(async k => {
       const [g, lo] = await Promise.all([gltf.loadAsync(`/assets/models/av_${k}.glb`), gltf.loadAsync(`/assets/models/lo_${k}.glb`)]); const b = `/assets/models/av_${k}`;
       const mat = std({ map: tex(b + '_d.webp', true, false, false), normalMap: tex(b + '_n.webp', false, false, false), roughness: 0.78, metalness: 0, alphaTest: 0.4, side: THREE.DoubleSide }, []); for (const s of [g.scene, lo.scene]) s.scale.setScalar(0.01);
-      for (const s of [g.scene, lo.scene]) s.traverse(o => { if (o.isMesh) { o.material = mat; o.castShadow = o.receiveShadow = true; o.frustumCulled = false; } }); this.src[k] = { scene: g.scene, lo: lo.scene, mat };
+      for (const s of [g.scene, lo.scene]) compact(s);
+      for (const s of [g.scene, lo.scene]) s.traverse(o => { if (o.isMesh) { o.material = mat; o.castShadow = o.receiveShadow = true; o.frustumCulled = false; } }); this.src[k] = { scene: g.scene, lo: lo.scene, mat, still: std({ map: mat.map, normalMap: mat.normalMap, roughness: 0.78, metalness: 0, alphaTest: 0.4, side: THREE.DoubleSide }, []) };
     }));
   }
 
-  spawn(k, hat) { return new Person(this.src[AVATARS[k % 6]].scene, hat); }
+  spawn(k, hat, lo) { const s = this.src[AVATARS[k % 6]]; return new Person(lo ? s.lo : s.scene, hat); }
 
   /** Bakes posed low-poly spectators into instanced crowds lining the route. */
   crowd(track, world, density) {
-    const R = rng(501), g = new THREE.Group(), L = [], geos = (this.baked ||= AVATARS.flatMap(k => [0, 1].map(i => ({ geo: bake(this.src[k].lo, i), mat: this.src[k].mat })))); const lists = geos.map(() => []);
+    const R = rng(501), g = new THREE.Group(), L = [], geos = (this.baked ||= AVATARS.flatMap(k => [0, 1].map(i => ({ geo: bake(this.src[k].lo, i), mat: this.src[k].still })))); const lists = geos.map(() => []);
     const add = (s, sd, lat) => { const q = track.point(s, sd * lat); lists[Math.floor(R() * lists.length)].push(M4(q.x, 0.165, q.z, 0, q.th - sd * Math.PI / 2 + (R() - 0.5) * 0.9, 0, 0.94 + R() * 0.1)); };
     for (let s = -46; s < 36; s += 1.25 / density) for (const sd of [1, -1]) { const at = track.at(s), lim = sd > 0 ? at.limL : at.limR; if (R() < 0.8) add(s, sd, lim + 0.35 + R() * 1.3); }
     for (let s = 60; s < track.length - 60; s += (17 + R() * 20) / density) { const sd = R() < 0.5 ? 1 : -1, i = track.index(s), k = world.kind[sd > 0 ? 0 : 1][i], lim = sd > 0 ? track.limL[i] : track.limR[i]; if (k === 1) continue; const room = world.clr[sd > 0 ? 0 : 1][i] - lim; if (room < 0.7) continue; for (let j = 0, m = 1 + Math.floor(R() * 4); j < m; j++) add(s + j * 0.8 + R() * 0.3, sd, lim + 0.4 + R() * Math.min(1.2, room - 0.4)); }
-    lists.forEach((l, i) => { const by = new Map(); for (const m of l) { const k = Math.floor(m.elements[12] / 110) + ',' + Math.floor(m.elements[14] / 110); (by.get(k) || by.set(k, []).get(k)).push(m); } for (const ms of by.values()) { const im = new THREE.InstancedMesh(geos[i].geo, geos[i].mat, ms.length); ms.forEach((m, j) => im.setMatrixAt(j, m)); im.castShadow = im.receiveShadow = true; im.computeBoundingSphere(); im.userData.keep = true; g.add(im); L.push([im, 95]); } }); world.lod.push(...L); return g;
+    lists.forEach((l, i) => { const by = new Map(); for (const m of l) { const k = Math.floor(m.elements[12] / 110) + ',' + Math.floor(m.elements[14] / 110); (by.get(k) || by.set(k, []).get(k)).push(m); } for (const ms of by.values()) { const im = new THREE.InstancedMesh(geos[i].geo, geos[i].mat, ms.length); ms.forEach((m, j) => im.setMatrixAt(j, m)); im.castShadow = density >= 1; im.receiveShadow = true; im.computeBoundingSphere(); im.userData.keep = true; g.add(im); L.push([im, 95]); } }); world.lod.push(...L); return g;
   }
 }
 
@@ -48,12 +71,8 @@ function bake(scene, pose) {
 export class Person {
   constructor(src, hat) {
     this.root = clone(src); this.b = {}; this.rest = new Map(); this.root.traverse(o => { if (o.isBone) { this.b[o.name.replace(/^Bip01_?/, '').replace(/_/g, '') || 'Root'] = o; this.rest.set(o, [o.position.clone(), o.quaternion.clone()]); } if (o.isMesh) this.mesh = o; }); this.root.updateMatrixWorld(true); this.hip = wpos(this.b.Pelvis, V()).y; this.lx = this.lz = 0; this.bob = Math.random() * 9; this.legs = ['Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LClavicle', 'RClavicle', 'LUpperArm', 'RUpperArm', 'LForearm', 'RForearm', 'LHand', 'RHand', 'LThigh', 'RThigh', 'LCalf', 'RCalf', 'LFoot', 'RFoot'].map(k => this.b[k]).filter(Boolean);
-    if (hat) { const h = hat.clone(), H = this.b.Head; wpos(H, a); const s = H.getWorldScale(v1).x; H.getWorldQuaternion(q0).invert(); h.quaternion.copy(q0); h.position.copy(v0.set(0, 0.135, 0.012)).applyQuaternion(q0).divideScalar(s); h.scale.setScalar(1.02 / s); H.add(h); }
-    this.curl();
+    if (hat) { const h = hat(), H = this.b.Head; wpos(H, a); const s = H.getWorldScale(v1).x; H.getWorldQuaternion(q0).invert(); h.quaternion.copy(q0); h.position.copy(v0.set(0, 0.135, 0.012)).applyQuaternion(q0).divideScalar(s); h.scale.setScalar(1.02 / s); H.add(h); }
   }
-
-  /** Closes the fingers so hands read as gripping. */
-  curl() { for (const [n, o] of Object.entries(this.b)) { const m = /^([LR])Finger([1-4])(\d?)$/.exec(n); if (m) { o.quaternion.multiply(q0.setFromAxisAngle(Z, m[3] ? -0.95 : -0.75)); this.rest.get(o)[1].copy(o.quaternion); } } }
 
   reset() { for (const o of this.legs) o.quaternion.copy(this.rest.get(o)[1]); }
   spin(bone, axis, ang) { this.root.getWorldQuaternion(q0); turn(bone, new THREE.Quaternion().setFromAxisAngle(v0.copy(axis).applyQuaternion(q0), ang)); }

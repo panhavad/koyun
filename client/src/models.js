@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Geo, pbr, paintMaterial, leafMaterial, std, tex } from './materials.js';
+import { Geo, pbr, paintMaterial, std, split } from './materials.js';
 import { rng, slot, HITCH, TRAIL, TAIL, CARGO } from './physics.js';
 
 const M4 = (x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')), typeof s === 'number' ? new THREE.Vector3(s, s, s) : new THREE.Vector3(...s));
@@ -113,22 +113,30 @@ export class Models {
     this.glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.4, 3.2) }); this.brakeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.25, 0.1) });
   }
 
+  /** Placeholder for a repeated part. Game.sync() draws every placeholder of one kind in a single call. */
+  part(geo, mat) {
+    this.pools ||= [];
+    let i = this.pools.findIndex(p => p.geometry === geo && p.material === mat);
+    if (i < 0) { const m = split(new THREE.InstancedMesh(geo, mat, 160)); m.count = 0; m.frustumCulled = false; m.castShadow = m.receiveShadow = true; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); i = this.pools.push(m) - 1; }
+    const o = new THREE.Object3D(); o.userData.pool = i; return o;
+  }
+
   mesh(geo, mat, shadow = true) { const m = new THREE.Mesh(geo, mat); m.castShadow = shadow; m.receiveShadow = true; return m; }
 
   cargoMesh(i) {
     const s = slot(i), g = new THREE.Group();
-    if (s.k === 0) g.add(this.mesh(this.drum, this.paint)); else if (s.k === 1) { const m = this.mesh(this.props.sack.geo, this.props.sack.mat); m.rotation.y = i % 2 ? 0.12 : -0.1; const n = m.clone(); n.position.y = 0.15; n.rotation.y = HX * 0.06 + (i % 3) * 0.2; g.add(m, n); m.scale.setScalar(0.92); n.scale.setScalar(0.9); } else { const m = this.mesh(this.bundle, this.krama); m.scale.setScalar(0.95); m.rotation.y = i; g.add(m); }
+    if (s.k === 0) g.add(this.part(this.drum, this.paint)); else if (s.k === 1) { const m = this.part(this.props.sack.geo, this.props.sack.mat); m.rotation.y = i % 2 ? 0.12 : -0.1; const n = m.clone(); n.position.y = 0.15; n.rotation.y = HX * 0.06 + (i % 3) * 0.2; g.add(m, n); m.scale.setScalar(0.92); n.scale.setScalar(0.9); } else { const m = this.part(this.bundle, this.krama); m.scale.setScalar(0.95); m.rotation.y = i; g.add(m); }
     return g;
   }
 
   tractor(paintId, haul) {
     const P = PAINTS[paintId % PAINTS.length], mat = paintMaterial(P.frame), root = new THREE.Group(), head = new THREE.Group(), trailer = new THREE.Group(), body = new THREE.Group();
     if (!this.heads.has(P.hood)) this.heads.set(P.hood, headGeo(P.hood)); const hm = this.mesh(this.heads.get(P.hood), mat); body.add(hm); head.add(body);
-    const wheel = (g, x, y, z, parent) => { const p = new THREE.Group(), m = this.mesh(g, this.paint); p.position.set(x, y, z); if (x < 0) m.rotation.y = Math.PI; p.add(m); parent.add(p); return p; };
-    const wh = [wheel(this.wheels[0], 0.54, 0.5, 0, head), wheel(this.wheels[0], -0.54, 0.5, 0, head)], T = this.trailers[haul ? 1 : 0], deck = new THREE.Group(); deck.add(this.mesh(T.wood, this.wood), this.mesh(T.metal, mat)); trailer.add(deck);
+    const wheel = (g, x, y, z, parent) => { const p = new THREE.Group(), m = this.part(g, this.paint); p.position.set(x, y, z); if (x < 0) m.rotation.y = Math.PI; p.add(m); parent.add(p); return p; };
+    const wh = [wheel(this.wheels[0], 0.54, 0.5, 0, head), wheel(this.wheels[0], -0.54, 0.5, 0, head)], T = this.trailers[haul ? 1 : 0], deck = new THREE.Group(); deck.add(this.part(T.wood, this.wood), this.mesh(T.metal, mat)); trailer.add(deck);
     const wt = [wheel(this.wheels[1], 0.92, 0.37, -TRAIL, trailer), wheel(this.wheels[1], -0.92, 0.37, -TRAIL, trailer)];
     const lamp = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.085), this.glow); lamp.position.set(0, 1.065, 0.87); body.add(lamp); const tail = []; for (const s of [-1, 1]) { const t = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.06), this.brakeMat); t.position.set(s * 0.66, DECK - 0.1, B - 0.032); t.rotation.y = Math.PI; t.visible = false; deck.add(t); tail.push(t); }
-    const cargo = new THREE.Group(), items = []; cargo.position.set(0, DECK, -TRAIL); if (haul) for (let i = 0; i < CARGO; i++) { const m = this.cargoMesh(i), s = slot(i); m.position.set(s.x, s.y, s.z); cargo.add(m); items.push(m); } else { for (let i = 0; i < 3; i++) { const m = this.cargoMesh(i === 2 ? 10 : 6 + i); m.position.set(i === 2 ? 0.05 : i ? -0.36 : 0.34, 0, i === 2 ? -0.62 : -0.35 - i * 0.3); cargo.add(m); } const t = this.mesh(this.props.tyre.geo, this.props.tyre.mat); t.position.set(-0.3, 0.01, 0.35); cargo.add(t); }
+    const cargo = new THREE.Group(), items = []; cargo.position.set(0, DECK, -TRAIL); if (haul) for (let i = 0; i < CARGO; i++) { const m = this.cargoMesh(i), s = slot(i); m.position.set(s.x, s.y, s.z); cargo.add(m); items.push(m); } else { for (let i = 0; i < 3; i++) { const m = this.cargoMesh(i === 2 ? 10 : 6 + i); m.position.set(i === 2 ? 0.05 : i ? -0.36 : 0.34, 0, i === 2 ? -0.62 : -0.35 - i * 0.3); cargo.add(m); } const t = this.part(this.props.tyre.geo, this.props.tyre.mat); t.position.set(-0.3, 0.01, 0.35); cargo.add(t); }
     deck.add(cargo); root.add(head, trailer); return { root, head, body, trailer, deck, cargo, items, wh, wt, lamp, tail, mat, haul, seat: new THREE.Vector3(0, DECK + 0.14, F - 0.24), P };
   }
 }
@@ -140,14 +148,14 @@ export const DECK_Y = DECK;
 function tube(g, a, b, r, s) { g.tube(a, b, r, s); }
 export function treeGeo(seed, h = 8.5, cards = 120) {
   const R = rng(seed), t = new Geo(), l = new Geo(), cl = []; t.color(0xffffff);
-  const trunkH = h * 0.36, bend = [(R() - 0.5) * 0.7, (R() - 0.5) * 0.7]; t.tube([0, -0.2, 0], [bend[0] * 0.4, trunkH * 0.55, bend[1] * 0.4], 0.24, 9, 0.18); t.tube([bend[0] * 0.4, trunkH * 0.55, bend[1] * 0.4], [bend[0], trunkH, bend[1]], 0.18, 9, 0.15);
-  const nb = 5 + Math.floor(R() * 2); for (let i = 0; i < nb; i++) { const a = i / nb * 6.283 + R() * 0.7, r = h * (0.2 + R() * 0.14), y = h * (0.58 + R() * 0.24), e = [bend[0] + Math.cos(a) * r, y, bend[1] + Math.sin(a) * r], m = [bend[0] + Math.cos(a) * r * 0.45, trunkH + (y - trunkH) * 0.55, bend[1] + Math.sin(a) * r * 0.45]; t.tube([bend[0], trunkH - 0.1, bend[1]], m, 0.1, 6, 0.065); t.tube(m, e, 0.065, 5, 0.025); cl.push([...e, h * (0.17 + R() * 0.05)]); } cl.push([bend[0], h * 0.84, bend[1], h * 0.2]);
+  const trunkH = h * 0.36, bend = [(R() - 0.5) * 0.7, (R() - 0.5) * 0.7]; t.tube([0, -0.2, 0], [bend[0] * 0.4, trunkH * 0.55, bend[1] * 0.4], 0.24, 9, 0.18, true); t.tube([bend[0] * 0.4, trunkH * 0.55, bend[1] * 0.4], [bend[0], trunkH, bend[1]], 0.18, 9, 0.15, true);
+  const nb = 5 + Math.floor(R() * 2); for (let i = 0; i < nb; i++) { const a = i / nb * 6.283 + R() * 0.7, r = h * (0.2 + R() * 0.14), y = h * (0.58 + R() * 0.24), e = [bend[0] + Math.cos(a) * r, y, bend[1] + Math.sin(a) * r], m = [bend[0] + Math.cos(a) * r * 0.45, trunkH + (y - trunkH) * 0.55, bend[1] + Math.sin(a) * r * 0.45]; t.tube([bend[0], trunkH - 0.1, bend[1]], m, 0.1, 6, 0.065, true); t.tube(m, e, 0.065, 5, 0.025, true); cl.push([...e, h * (0.17 + R() * 0.05)]); } cl.push([bend[0], h * 0.84, bend[1], h * 0.2]);
   const cx = bend[0], cy = h * 0.66, cz = bend[1];
   for (let i = 0; i < cards; i++) { const c = cl[i % cl.length], a = R() * 6.283, b = Math.acos(2 * R() - 1), q = c[3] * Math.cbrt(0.25 + R() * 0.75), p = new THREE.Vector3(c[0] + Math.sin(b) * Math.cos(a) * q, c[1] + Math.cos(b) * q * 0.72, c[2] + Math.sin(b) * Math.sin(a) * q); const n = new THREE.Vector3(p.x - cx, (p.y - cy) * 1.2 + 0.7, p.z - cz).normalize(); const s = h * (0.105 + R() * 0.06), o = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(R() * 6, R() * 6, R() * 6)), X = new THREE.Vector3().setFromMatrixColumn(o, 0).multiplyScalar(s), Y = new THREE.Vector3().setFromMatrixColumn(o, 1).multiplyScalar(s), depth = Math.min(1, p.distanceTo(new THREE.Vector3(cx, cy, cz)) / (h * 0.36)); l.color([0.5 + depth * 0.55, 0.52 + depth * 0.53, 0.5 + depth * 0.5]); const id = [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]].map(([u, v, U, V]) => l.vert(p.x + X.x * u + Y.x * v, p.y + X.y * u + Y.y * v, p.z + X.z * u + Y.z * v, n.x, n.y, n.z, U, V)); l.i.push(id[0], id[1], id[2], id[0], id[2], id[3]); }
   return [t.build(0.7), l.build()];
 }
 export function palmGeo(seed, h = 9, fronds = 15) {
-  const R = rng(seed), t = new Geo(), l = new Geo(); let p = [0, -0.1, 0], dx = (R() - 0.5) * 0.9; for (let i = 0; i < 6; i++) { const f = (i + 1) / 6, q = [dx * f * f, h * f, dx * 0.4 * f * f]; t.tube(p, q, 0.19 - i * 0.012 + (i ? 0 : 0.07), 9, 0.18 - i * 0.012); p = q; }
+  const R = rng(seed), t = new Geo(), l = new Geo(); let p = [0, -0.1, 0], dx = (R() - 0.5) * 0.9; for (let i = 0; i < 6; i++) { const f = (i + 1) / 6, q = [dx * f * f, h * f, dx * 0.4 * f * f]; t.tube(p, q, 0.19 - i * 0.012 + (i ? 0 : 0.07), 9, 0.18 - i * 0.012, true); p = q; }
   for (let i = 0; i < fronds; i++) { const a = i * 2.4 + R() * 0.3, up = 1.05 - (i / fronds) * 1.75, L = 2.9 + R() * 0.7, c = Math.cos(a), s = Math.sin(a), v = 0.68 + R() * 0.42; l.color([v, v, v * 0.95]); let r = 0.05, y = p[1] + 0.05, an = up, prev = null; for (let k = 0; k <= 5; k++) { const w = 0.62, dn = 0.24, P = [p[0] + c * r, y, p[2] + s * r], A = [P[0] - s * w, y - dn, P[2] + c * w], Bq = [P[0] + s * w, y - dn, P[2] - c * w], V = 1 - k / 5, ny = Math.cos(an), nr = -Math.sin(an); const row = [l.vert(...A, -s * 0.4 + c * nr, ny + 0.4, c * 0.4 + s * nr, 0, V), l.vert(...P, c * nr, ny + 0.4, s * nr, 0.5, V), l.vert(...Bq, s * 0.4 + c * nr, ny + 0.4, -c * 0.4 + s * nr, 1, V)]; if (prev) for (const j of [0, 1]) l.i.push(prev[j], prev[j + 1], row[j + 1], prev[j], row[j + 1], row[j]); prev = row; r += Math.cos(an) * L / 5; y += Math.sin(an) * L / 5; an -= 0.42; } }
   t.color(0x7d8a3a); for (let i = 0; i < 6; i++) t.ball([p[0] + Math.cos(i) * 0.2, p[1] - 0.22, p[2] + Math.sin(i) * 0.2], 0.12, 7); return [t.build(0.5), l.build()];
 }
